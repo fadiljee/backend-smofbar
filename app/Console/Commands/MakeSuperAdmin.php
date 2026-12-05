@@ -37,9 +37,12 @@ class MakeSuperAdmin extends Command
                     'email' => $email,
                     'status' => 'pns',
                     'is_active' => true,
-                    'deleted_at' => null,
                 ]
             );
+
+            if ($employee->trashed()) {
+                $employee->restore();
+            }
 
             $user = User::withTrashed()->firstOrNew(['employee_id' => $employee->id]);
             $user->forceFill([

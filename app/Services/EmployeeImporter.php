@@ -109,9 +109,12 @@ class EmployeeImporter
                             'status' => $row['status'],
                             'phone' => $row['telepon'],
                             'is_active' => true,
-                            'deleted_at' => null,
                         ]
                     );
+
+                    if ($emp->trashed()) {
+                        $emp->restore();
+                    }
 
                     $user = User::withTrashed()->firstOrNew(['employee_id' => $emp->id]);
                     if (! $user->exists) {
