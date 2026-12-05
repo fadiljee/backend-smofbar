@@ -25,12 +25,8 @@ class TeamContentPolicy
             return $user->isAdminOfTeam($model->ownerTeamCode());
         }
 
-        if ($user->is_super_admin) {
-            return true;
-        }
-
         if ($model === Link::class) {
-            return $user->canManageAnything();
+            return $user->canManageTeamContent();
         }
 
         if ($model === Slide::class) {

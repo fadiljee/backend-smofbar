@@ -38,9 +38,14 @@ class PageController extends Controller
                     ->get()
                 : collect();
 
+            $groupedLinks = collect(LinkResource::collection($links)->resolve())
+                ->groupBy('section')
+                ->map(fn ($items) => $items->values()->all())
+                ->all();
+
             return [
                 'page' => $page->only(['code', 'slug', 'title', 'subtitle']),
-                'links' => LinkResource::collection($links)->collection->groupBy('section'),
+                'links' => $groupedLinks,
             ];
         });
 

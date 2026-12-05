@@ -10,7 +10,7 @@ class EmployeeResource extends JsonResource
     public function toArray(Request $request): array
     {
         $viewer = $request->user();
-        $private = $viewer?->isAdminOfTeam('sdm') ?? false;
+        $private = ($viewer?->is_super_admin || $viewer?->isAdminOfTeam('sdm')) ?? false;
 
         return [
             'id' => $this->id,

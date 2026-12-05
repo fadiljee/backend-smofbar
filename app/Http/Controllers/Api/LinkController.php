@@ -18,14 +18,14 @@ class LinkController extends Controller
     public function index(Request $request): AnonymousResourceCollection
     {
         $user = $request->user();
-        abort_unless($user->canManageAnything(), 403);
+        abort_unless($user->canManageTeamContent(), 403);
 
         $query = Link::query()
             ->with('team:id,code,name')
-            ->when(! $user->is_super_admin, fn ($q) => $q->whereIn(
+            ->whereIn(
                 'team_id',
                 Team::whereIn('code', $user->adminTeamCodes())->pluck('id')
-            ))
+            )
             ->when($request->filled('team_id'), fn ($q) => $q->where('team_id', (int) $request->integer('team_id')))
             ->orderBy('team_id')
             ->orderBy('sort_order');

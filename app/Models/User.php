@@ -78,7 +78,12 @@ class User extends Authenticatable
 
     public function isAdminOfTeam(string $code): bool
     {
-        return $this->is_super_admin || $this->adminTeamCodes()->contains($code);
+        return $this->adminTeamCodes()->contains($code);
+    }
+
+    public function canManageTeamContent(): bool
+    {
+        return $this->adminTeamCodes()->isNotEmpty();
     }
 
     public function canManageAnything(): bool
