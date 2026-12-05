@@ -9,7 +9,9 @@ use App\Models\News;
 use App\Models\NewsArchive;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class NewsController extends Controller
 {
@@ -59,5 +61,63 @@ class NewsController extends Controller
     public function show(News $news): NewsDetailResource
     {
         return new NewsDetailResource($news->load('category:id,slug,name'));
+    }
+
+    public function store(Request $request): NewsDetailResource
+    {
+        $data = $request->validate([
+            'news_category_id' => ['nullable', 'integer', 'exists:news_categories,id'],
+            'title' => ['required', 'string', 'max:300'],
+            'url' => ['required', 'url', 'max:1000'],
+            'source' => ['required', 'string', 'max:100'],
+            'region' => ['nullable', 'string', 'max:60'],
+            'summary' => ['nullable', 'string'],
+            'image_url' => ['nullable', 'url', 'max:1000'],
+            'published_at' => ['required', 'date'],
+        ]);
+
+        $data['url_hash'] = hash('sha256', $data['url']);
+        $data['title_hash'] = hash('sha256', (string) Str::of($data['title'])->lower()->squish());
+
+        $news = new News($data);
+        $this->authorize('create', $news);
+        $news->save();
+
+        return new NewsDetailResource($news->load('category:id,slug,name'));
+    }
+
+    public function update(Request $request, News $news): NewsDetailResource
+    {
+        $this->authorize('update', $news);
+
+        $data = $request->validate([
+            'news_category_id' => ['nullable', 'integer', 'exists:news_categories,id'],
+            'title' => ['sometimes', 'string', 'max:300'],
+            'url' => ['sometimes', 'url', 'max:1000'],
+            'source' => ['sometimes', 'string', 'max:100'],
+            'region' => ['nullable', 'string', 'max:60'],
+            'summary' => ['nullable', 'string'],
+            'image_url' => ['nullable', 'url', 'max:1000'],
+            'published_at' => ['sometimes', 'date'],
+        ]);
+
+        if (isset($data['url'])) {
+            $data['url_hash'] = hash('sha256', $data['url']);
+        }
+        if (isset($data['title'])) {
+            $data['title_hash'] = hash('sha256', (string) Str::of($data['title'])->lower()->squish());
+        }
+
+        $news->update($data);
+
+        return new NewsDetailResource($news->load('category:id,slug,name'));
+    }
+
+    public function destroy(News $news): Response
+    {
+        $this->authorize('delete', $news);
+        $news->delete();
+
+        return response()->noContent();
     }
 }

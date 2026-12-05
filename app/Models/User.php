@@ -2,9 +2,6 @@
 
 namespace App\Models;
 
-use Filament\Models\Contracts\FilamentUser;
-use Filament\Models\Contracts\HasName;
-use Filament\Panel;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -14,7 +11,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Collection;
 use Laravel\Sanctum\HasApiTokens;
 
-class User extends Authenticatable implements FilamentUser, HasName
+class User extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
@@ -87,16 +84,5 @@ class User extends Authenticatable implements FilamentUser, HasName
     public function canManageAnything(): bool
     {
         return $this->is_super_admin || $this->adminTeamCodes()->isNotEmpty();
-    }
-
-    // Filament: hanya Super Admin dan Admin Tim yang boleh masuk panel
-    public function canAccessPanel(Panel $panel): bool
-    {
-        return $this->is_active && ! $this->must_change_password && $this->canManageAnything();
-    }
-
-    public function getFilamentName(): string
-    {
-        return $this->name ?? $this->email ?? 'User';
     }
 }

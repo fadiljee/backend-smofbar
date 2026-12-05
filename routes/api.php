@@ -1,12 +1,23 @@
 <?php
 
+use App\Http\Controllers\Api\Admin\ActivityLogController;
+use App\Http\Controllers\Api\Admin\ImportBatchController;
+use App\Http\Controllers\Api\Admin\PageController as AdminPageController;
+use App\Http\Controllers\Api\Admin\TeamController;
+use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\EvaluationController;
+use App\Http\Controllers\Api\HrController;
 use App\Http\Controllers\Api\LinkController;
 use App\Http\Controllers\Api\NewsController;
 use App\Http\Controllers\Api\PageController;
+use App\Http\Controllers\Api\PartnerController;
 use App\Http\Controllers\Api\PasswordResetController;
+use App\Http\Controllers\Api\ProductionController;
+use App\Http\Controllers\Api\SektoralController;
+use App\Http\Controllers\Api\SlideController;
+use App\Http\Controllers\Api\ZiController;
 use Illuminate\Support\Facades\Route;
 
 // Tanpa login
@@ -22,15 +33,92 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::put('/password', [AuthController::class, 'changePassword'])->name('password.change');
 
-    // Konten (baca)
+    // Konten portal (baca)
     Route::get('/pages', [PageController::class, 'index']);
     Route::get('/pages/{slug}', [PageController::class, 'show']);
     Route::get('/news', [NewsController::class, 'index'])->middleware('throttle:60,1');
     Route::get('/news/archive', [NewsController::class, 'archive'])->middleware('throttle:30,1');
     Route::get('/news/{news}', [NewsController::class, 'show']);
     Route::get('/employees', [EmployeeController::class, 'index']);
+    Route::get('/slides', [SlideController::class, 'index']);
+    Route::get('/production/pillars', [ProductionController::class, 'pillars']);
+    Route::get('/sektoral', [SektoralController::class, 'index']);
+    Route::get('/zi/pillars', [ZiController::class, 'pillars']);
+    Route::get('/partners', [PartnerController::class, 'index']);
+    Route::get('/hr/awards', [HrController::class, 'awardsIndex']);
+    Route::get('/evaluations/periods', [EvaluationController::class, 'periods']);
     Route::post('/evaluations', [EvaluationController::class, 'store']);
 
-    // Konten (tulis): dicek Policy per tim di dalam controller
-    Route::apiResource('links', LinkController::class)->except(['index', 'show']);
+    // Konten per tim (tulis — dicek TeamContentPolicy di controller)
+    Route::apiResource('links', LinkController::class)->except(['show']);
+    Route::post('/news', [NewsController::class, 'store']);
+    Route::put('/news/{news}', [NewsController::class, 'update']);
+    Route::delete('/news/{news}', [NewsController::class, 'destroy']);
+
+    Route::post('/slides', [SlideController::class, 'store']);
+    Route::put('/slides/{slide}', [SlideController::class, 'update']);
+    Route::delete('/slides/{slide}', [SlideController::class, 'destroy']);
+
+    Route::post('/production/pillars', [ProductionController::class, 'storePillar']);
+    Route::put('/production/pillars/{pillar}', [ProductionController::class, 'updatePillar']);
+    Route::delete('/production/pillars/{pillar}', [ProductionController::class, 'destroyPillar']);
+    Route::post('/production/surveys', [ProductionController::class, 'storeSurvey']);
+    Route::put('/production/surveys/{survey}', [ProductionController::class, 'updateSurvey']);
+    Route::delete('/production/surveys/{survey}', [ProductionController::class, 'destroySurvey']);
+
+    Route::post('/sektoral/agendas', [SektoralController::class, 'storeAgenda']);
+    Route::put('/sektoral/agendas/{agenda}', [SektoralController::class, 'updateAgenda']);
+    Route::delete('/sektoral/agendas/{agenda}', [SektoralController::class, 'destroyAgenda']);
+    Route::post('/sektoral/modules', [SektoralController::class, 'storeModule']);
+    Route::put('/sektoral/modules/{module}', [SektoralController::class, 'updateModule']);
+    Route::delete('/sektoral/modules/{module}', [SektoralController::class, 'destroyModule']);
+    Route::post('/sektoral/bimtek', [SektoralController::class, 'storeBimtek']);
+    Route::delete('/sektoral/bimtek/{bimtek}', [SektoralController::class, 'destroyBimtek']);
+
+    Route::post('/zi/pillars', [ZiController::class, 'storePillar']);
+    Route::delete('/zi/pillars/{pillar}', [ZiController::class, 'destroyPillar']);
+    Route::post('/zi/evidences', [ZiController::class, 'storeEvidence']);
+    Route::put('/zi/evidences/{evidence}', [ZiController::class, 'updateEvidence']);
+    Route::delete('/zi/evidences/{evidence}', [ZiController::class, 'destroyEvidence']);
+
+    Route::post('/partners', [PartnerController::class, 'store']);
+    Route::put('/partners/{partner}', [PartnerController::class, 'update']);
+    Route::delete('/partners/{partner}', [PartnerController::class, 'destroy']);
+
+    // SDM (khusus Admin Tim SDM & Super Admin)
+    Route::get('/hr/discipline', [HrController::class, 'disciplineIndex']);
+    Route::post('/hr/discipline', [HrController::class, 'storeDiscipline']);
+    Route::delete('/hr/discipline/{record}', [HrController::class, 'destroyDiscipline']);
+    Route::post('/hr/awards', [HrController::class, 'storeAward']);
+    Route::delete('/hr/awards/{award}', [HrController::class, 'destroyAward']);
+    Route::get('/hr/ppnpn', [HrController::class, 'ppnpnIndex']);
+    Route::post('/hr/ppnpn', [HrController::class, 'storePpnpn']);
+    Route::delete('/hr/ppnpn/{evaluation}', [HrController::class, 'destroyPpnpn']);
+
+    // Evaluasi (kelola periode & lihat hasil — khusus Admin Tim Evaluasi & Super Admin)
+    Route::post('/evaluations/periods', [EvaluationController::class, 'storePeriod']);
+    Route::put('/evaluations/periods/{period}', [EvaluationController::class, 'updatePeriod']);
+    Route::delete('/evaluations/periods/{period}', [EvaluationController::class, 'destroyPeriod']);
+    Route::get('/evaluations/responses', [EvaluationController::class, 'responses']);
+
+    // Khusus Super Admin (React Admin Dashboard)
+    Route::prefix('admin')->middleware('super')->group(function () {
+        Route::get('/users', [AdminUserController::class, 'index']);
+        Route::post('/users/{user}/deactivate', [AdminUserController::class, 'deactivate']);
+        Route::post('/users/{user}/activate', [AdminUserController::class, 'activate']);
+        Route::post('/users/{user}/unlock', [AdminUserController::class, 'unlock']);
+        Route::post('/users/{user}/reset-password', [AdminUserController::class, 'resetPassword']);
+        Route::put('/users/{user}/team-admin', [AdminUserController::class, 'setTeamAdmin']);
+        Route::put('/users/{user}/super-admin', [AdminUserController::class, 'setSuperAdmin']);
+
+        Route::get('/imports', [ImportBatchController::class, 'index']);
+        Route::post('/imports', [ImportBatchController::class, 'store']);
+        Route::get('/imports/{batch}', [ImportBatchController::class, 'show']);
+        Route::post('/imports/{batch}/apply', [ImportBatchController::class, 'apply']);
+        Route::get('/imports/{batch}/credentials', [ImportBatchController::class, 'downloadCredentials']);
+
+        Route::apiResource('teams', TeamController::class)->except(['show']);
+        Route::apiResource('pages', AdminPageController::class)->except(['show']);
+        Route::get('/activity-logs', [ActivityLogController::class, 'index']);
+    });
 });
