@@ -1,0 +1,28 @@
+<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class MeResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->whenLoaded('employee', fn () => $this->employee?->name),
+            'nip' => $this->whenLoaded('employee', fn () => $this->employee?->nip),
+            'email' => $this->email,
+            'is_super_admin' => $this->is_super_admin,
+            'must_change_password' => $this->must_change_password,
+            'can_access_admin' => $this->canManageAnything(),
+            'teams' => $this->whenLoaded('teams', fn () => $this->teams->map(fn ($t) => [
+                'code' => $t->code,
+                'name' => $t->name,
+                'role' => $t->pivot->role,
+                'is_primary' => (bool) $t->pivot->is_primary,
+            ])->values()),
+        ];
+    }
+}
