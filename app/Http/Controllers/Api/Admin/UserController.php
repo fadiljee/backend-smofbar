@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
 
 class UserController extends Controller
 {
@@ -26,10 +27,79 @@ class UserController extends Controller
                     ->orWhereHas('employee', fn ($e) => $e->where('name', 'like', "%{$search}%")->orWhere('nip', 'like', "%{$search}%"));
             })
             ->when($request->has('is_active'), fn ($q) => $q->where('is_active', $request->boolean('is_active')))
+            ->when($request->filled('team'), fn ($q) => $q->whereHas('teams', function ($t) use ($request): void {
+                $t->where('teams.code', $request->string('team'));
+                if ($request->filled('role')) {
+                    $t->where('team_user.role', $request->string('role'));
+                }
+            }))
             ->orderByDesc('id')
             ->paginate($perPage);
 
         return MeResource::collection($users);
+    }
+
+    public function show(User $user): MeResource
+    {
+        return new MeResource($user->load('employee', 'teams'));
+    }
+
+    public function store(Request $request, AccountService $accounts): JsonResponse
+    {
+        $data = $request->validate([
+            'nip' => ['required', 'string', 'regex:/^[0-9A-Za-z\-]{5,30}$/', 'unique:employees,nip'],
+            'name' => ['required', 'string', 'max:150'],
+            'email' => ['nullable', 'email', 'max:150', 'unique:employees,email', 'unique:users,email'],
+            'position' => ['nullable', 'string', 'max:120'],
+            'grade' => ['nullable', 'string', 'max:20'],
+            'status' => ['sometimes', Rule::in(['pns', 'pppk', 'ppnpn', 'tenaga_ahli'])],
+            'phone' => ['nullable', 'string', 'max:20'],
+            'is_super_admin' => ['sometimes', 'boolean'],
+            'teams' => ['sometimes', 'array'],
+            'teams.*.team_id' => ['required', 'integer', 'exists:teams,id'],
+            'teams.*.role' => ['required', Rule::in(['admin', 'member'])],
+            'teams.*.is_primary' => ['sometimes', 'boolean'],
+        ]);
+
+        if (isset($data['email'])) {
+            $data['email'] = strtolower($data['email']);
+        }
+
+        $created = $accounts->createAccount($data);
+
+        return response()->json([
+            'data' => new MeResource($created['user']),
+            'temporary_password' => $created['temporary_password'],
+        ], 201);
+    }
+
+    public function update(Request $request, User $user, AccountService $accounts): MeResource
+    {
+        $data = $request->validate([
+            'nip' => ['sometimes', 'string', 'regex:/^[0-9A-Za-z\-]{5,30}$/', Rule::unique('employees', 'nip')->ignore($user->employee_id)],
+            'name' => ['sometimes', 'string', 'max:150'],
+            'email' => [
+                'nullable',
+                'email',
+                'max:150',
+                Rule::unique('employees', 'email')->ignore($user->employee_id),
+                Rule::unique('users', 'email')->ignore($user->id),
+            ],
+            'position' => ['nullable', 'string', 'max:120'],
+            'grade' => ['nullable', 'string', 'max:20'],
+            'status' => ['sometimes', Rule::in(['pns', 'pppk', 'ppnpn', 'tenaga_ahli'])],
+            'phone' => ['nullable', 'string', 'max:20'],
+            'teams' => ['sometimes', 'array'],
+            'teams.*.team_id' => ['required', 'integer', 'exists:teams,id'],
+            'teams.*.role' => ['required', Rule::in(['admin', 'member'])],
+            'teams.*.is_primary' => ['sometimes', 'boolean'],
+        ]);
+
+        if (isset($data['email'])) {
+            $data['email'] = strtolower($data['email']);
+        }
+
+        return new MeResource($accounts->updateAccount($user, $data));
     }
 
     public function deactivate(User $user, AccountService $accounts): Response

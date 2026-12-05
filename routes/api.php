@@ -104,6 +104,9 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     // Khusus Super Admin (React Admin Dashboard)
     Route::prefix('admin')->middleware('super')->group(function () {
         Route::get('/users', [AdminUserController::class, 'index']);
+        Route::post('/users', [AdminUserController::class, 'store']);
+        Route::get('/users/{user}', [AdminUserController::class, 'show']);
+        Route::put('/users/{user}', [AdminUserController::class, 'update']);
         Route::post('/users/{user}/deactivate', [AdminUserController::class, 'deactivate']);
         Route::post('/users/{user}/activate', [AdminUserController::class, 'activate']);
         Route::post('/users/{user}/unlock', [AdminUserController::class, 'unlock']);
@@ -118,6 +121,10 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
         Route::get('/imports/{batch}/credentials', [ImportBatchController::class, 'downloadCredentials']);
 
         Route::apiResource('teams', TeamController::class)->except(['show']);
+        Route::get('/teams/{team}/members', [TeamController::class, 'members']);
+        Route::post('/teams/{team}/members', [TeamController::class, 'syncMember']);
+        Route::delete('/teams/{team}/members/{user}', [TeamController::class, 'removeMember']);
+
         Route::apiResource('pages', AdminPageController::class)->except(['show']);
         Route::get('/activity-logs', [ActivityLogController::class, 'index']);
     });

@@ -11,6 +11,8 @@ class ZiEvidence extends Model implements TeamOwned
 {
     use OwnedByTeam;
 
+    protected $table = 'zi_evidences';
+
     public static string $ownerTeam = 'rb';
 
     protected $fillable = ['zi_pillar_id', 'year', 'title', 'url', 'status'];

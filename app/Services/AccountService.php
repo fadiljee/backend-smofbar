@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Employee;
 use App\Models\Team;
 use App\Models\User;
 use App\Support\ActivityLogger;
@@ -10,6 +11,88 @@ use Illuminate\Support\Str;
 
 class AccountService
 {
+    /**
+     * Buat akun pegawai (Ketua Tim / Anggota Tim) satuan oleh Super Admin.
+     *
+     * @return array{user: User, temporary_password: string}
+     */
+    public function createAccount(array $data): array
+    {
+        $plain = Str::password(12, symbols: false);
+
+        $user = DB::transaction(function () use ($data, $plain): User {
+            $employee = Employee::create([
+                'nip' => $data['nip'],
+                'name' => $data['name'],
+                'email' => $data['email'] ?? null,
+                'position' => $data['position'] ?? null,
+                'grade' => $data['grade'] ?? null,
+                'status' => $data['status'] ?? 'pns',
+                'phone' => $data['phone'] ?? null,
+                'is_active' => true,
+            ]);
+
+            $user = (new User)->forceFill([
+                'employee_id' => $employee->id,
+                'email' => $data['email'] ?? null,
+                'password' => $plain,
+                'is_super_admin' => (bool) ($data['is_super_admin'] ?? false),
+                'is_active' => true,
+                'must_change_password' => true,
+            ]);
+            $user->save();
+
+            if (! empty($data['teams'])) {
+                $sync = [];
+                foreach ($data['teams'] as $index => $item) {
+                    $sync[$item['team_id']] = [
+                        'role' => $item['role'] ?? 'member',
+                        'is_primary' => (bool) ($item['is_primary'] ?? $index === 0),
+                    ];
+                }
+                $user->teams()->sync($sync);
+            }
+
+            return $user;
+        });
+
+        ActivityLogger::log('user.create', $user, ['nip' => $data['nip']]);
+
+        return [
+            'user' => $user->load('employee', 'teams'),
+            'temporary_password' => $plain,
+        ];
+    }
+
+    public function updateAccount(User $user, array $data): User
+    {
+        DB::transaction(function () use ($user, $data): void {
+            $empFields = array_intersect_key($data, array_flip(['nip', 'name', 'email', 'position', 'grade', 'status', 'phone']));
+            if ($empFields !== []) {
+                $user->employee?->update($empFields);
+            }
+
+            if (array_key_exists('email', $data)) {
+                $user->update(['email' => $data['email']]);
+            }
+
+            if (array_key_exists('teams', $data)) {
+                $sync = [];
+                foreach ($data['teams'] as $index => $item) {
+                    $sync[$item['team_id']] = [
+                        'role' => $item['role'] ?? 'member',
+                        'is_primary' => (bool) ($item['is_primary'] ?? $index === 0),
+                    ];
+                }
+                $user->teams()->sync($sync);
+            }
+        });
+
+        ActivityLogger::log('user.update', $user);
+
+        return $user->fresh()->load('employee', 'teams');
+    }
+
     public function deactivate(User $user): void
     {
         $this->guardLastSuperAdmin($user);

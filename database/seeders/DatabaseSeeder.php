@@ -43,5 +43,9 @@ class DatabaseSeeder extends Seeder
         foreach ($categories as $slug => $name) {
             NewsCategory::updateOrCreate(['slug' => $slug], ['name' => $name]);
         }
+
+        if (! app()->runningUnitTests()) {
+            $this->call(PortalContentSeeder::class);
+        }
     }
 }
