@@ -28,9 +28,9 @@ class SektoralController extends Controller
             'series' => ['required', 'integer', 'min:1', 'max:255'],
             'title' => ['required', 'string', 'max:200'],
             'scheduled_at' => ['nullable', 'date'],
-            'zoom_url' => ['nullable', 'url', 'max:1000'],
-            'attendance_url' => ['nullable', 'url', 'max:1000'],
-            'certificate_url' => ['nullable', 'url', 'max:1000'],
+            'zoom_url' => ['nullable', 'url:http,https', 'max:1000'],
+            'attendance_url' => ['nullable', 'url:http,https', 'max:1000'],
+            'certificate_url' => ['nullable', 'url:http,https', 'max:1000'],
         ]);
 
         $agenda = new SektoralAgenda($data);
@@ -49,9 +49,9 @@ class SektoralController extends Controller
             'series' => ['sometimes', 'integer', 'min:1', 'max:255'],
             'title' => ['sometimes', 'string', 'max:200'],
             'scheduled_at' => ['nullable', 'date'],
-            'zoom_url' => ['nullable', 'url', 'max:1000'],
-            'attendance_url' => ['nullable', 'url', 'max:1000'],
-            'certificate_url' => ['nullable', 'url', 'max:1000'],
+            'zoom_url' => ['nullable', 'url:http,https', 'max:1000'],
+            'attendance_url' => ['nullable', 'url:http,https', 'max:1000'],
+            'certificate_url' => ['nullable', 'url:http,https', 'max:1000'],
         ]);
 
         $agenda->update($data);
@@ -72,7 +72,7 @@ class SektoralController extends Controller
         $data = $request->validate([
             'title' => ['required', 'string', 'max:200'],
             'description' => ['nullable', 'string'],
-            'url' => ['nullable', 'url', 'max:1000'],
+            'url' => ['nullable', 'url:http,https', 'max:1000'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:255'],
         ]);
 
@@ -90,7 +90,7 @@ class SektoralController extends Controller
         $data = $request->validate([
             'title' => ['sometimes', 'string', 'max:200'],
             'description' => ['nullable', 'string'],
-            'url' => ['nullable', 'url', 'max:1000'],
+            'url' => ['nullable', 'url:http,https', 'max:1000'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:255'],
         ]);
 
@@ -112,7 +112,7 @@ class SektoralController extends Controller
         $data = $request->validate([
             'year' => ['required', 'integer', 'min:2020', 'max:2100'],
             'title' => ['required', 'string', 'max:200'],
-            'url' => ['nullable', 'url', 'max:1000'],
+            'url' => ['nullable', 'url:http,https', 'max:1000'],
             'held_at' => ['nullable', 'date'],
         ]);
 

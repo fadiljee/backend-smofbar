@@ -68,11 +68,11 @@ class NewsController extends Controller
         $data = $request->validate([
             'news_category_id' => ['nullable', 'integer', 'exists:news_categories,id'],
             'title' => ['required', 'string', 'max:300'],
-            'url' => ['required', 'url', 'max:1000'],
+            'url' => ['required', 'url:http,https', 'max:1000'],
             'source' => ['required', 'string', 'max:100'],
             'region' => ['nullable', 'string', 'max:60'],
             'summary' => ['nullable', 'string'],
-            'image_url' => ['nullable', 'url', 'max:1000'],
+            'image_url' => ['nullable', 'url:http,https', 'max:1000'],
             'published_at' => ['required', 'date'],
         ]);
 
@@ -93,11 +93,11 @@ class NewsController extends Controller
         $data = $request->validate([
             'news_category_id' => ['nullable', 'integer', 'exists:news_categories,id'],
             'title' => ['sometimes', 'string', 'max:300'],
-            'url' => ['sometimes', 'url', 'max:1000'],
+            'url' => ['sometimes', 'url:http,https', 'max:1000'],
             'source' => ['sometimes', 'string', 'max:100'],
             'region' => ['nullable', 'string', 'max:60'],
             'summary' => ['nullable', 'string'],
-            'image_url' => ['nullable', 'url', 'max:1000'],
+            'image_url' => ['nullable', 'url:http,https', 'max:1000'],
             'published_at' => ['sometimes', 'date'],
         ]);
 

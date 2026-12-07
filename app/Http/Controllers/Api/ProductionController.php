@@ -63,7 +63,7 @@ class ProductionController extends Controller
             'production_pillar_id' => ['required', 'integer', 'exists:production_pillars,id'],
             'code' => ['nullable', 'string', 'max:30'],
             'name' => ['required', 'string', 'max:200'],
-            'url' => ['nullable', 'url', 'max:1000'],
+            'url' => ['nullable', 'url:http,https', 'max:1000'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
 
@@ -82,7 +82,7 @@ class ProductionController extends Controller
             'production_pillar_id' => ['sometimes', 'integer', 'exists:production_pillars,id'],
             'code' => ['nullable', 'string', 'max:30'],
             'name' => ['sometimes', 'string', 'max:200'],
-            'url' => ['nullable', 'url', 'max:1000'],
+            'url' => ['nullable', 'url:http,https', 'max:1000'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
 

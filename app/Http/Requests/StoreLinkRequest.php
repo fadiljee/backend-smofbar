@@ -18,7 +18,7 @@ class StoreLinkRequest extends FormRequest
             'section' => ['required', 'string', 'max:60'],
             'title' => ['required', 'string', 'max:150'],
             'description' => ['nullable', 'string', 'max:255'],
-            'url' => ['required', 'url', 'max:1000'],
+            'url' => ['required', 'url:http,https', 'max:1000'],
             'icon' => ['nullable', 'string', 'max:40'],
             'badge' => ['nullable', 'string', 'max:30'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],

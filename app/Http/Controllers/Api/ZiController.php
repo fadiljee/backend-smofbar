@@ -51,7 +51,7 @@ class ZiController extends Controller
             'zi_pillar_id' => ['required', 'integer', 'exists:zi_pillars,id'],
             'year' => ['required', 'integer', 'min:2020', 'max:2100'],
             'title' => ['required', 'string', 'max:200'],
-            'url' => ['nullable', 'url', 'max:1000'],
+            'url' => ['nullable', 'url:http,https', 'max:1000'],
             'status' => ['sometimes', Rule::in(['draft', 'review', 'final'])],
         ]);
 
@@ -70,7 +70,7 @@ class ZiController extends Controller
             'zi_pillar_id' => ['sometimes', 'integer', 'exists:zi_pillars,id'],
             'year' => ['sometimes', 'integer', 'min:2020', 'max:2100'],
             'title' => ['sometimes', 'string', 'max:200'],
-            'url' => ['nullable', 'url', 'max:1000'],
+            'url' => ['nullable', 'url:http,https', 'max:1000'],
             'status' => ['sometimes', Rule::in(['draft', 'review', 'final'])],
         ]);
 

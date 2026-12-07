@@ -17,7 +17,7 @@ class UpdateLinkRequest extends FormRequest
             'section' => ['sometimes', 'string', 'max:60'],
             'title' => ['sometimes', 'string', 'max:150'],
             'description' => ['nullable', 'string', 'max:255'],
-            'url' => ['sometimes', 'url', 'max:1000'],
+            'url' => ['sometimes', 'url:http,https', 'max:1000'],
             'icon' => ['nullable', 'string', 'max:40'],
             'badge' => ['nullable', 'string', 'max:30'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],

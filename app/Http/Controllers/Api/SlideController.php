@@ -28,7 +28,7 @@ class SlideController extends Controller
             'context' => ['required', Rule::in(['potret', 'distribusi_dokumentasi', 'distribusi_inflasi'])],
             'title' => ['required', 'string', 'max:200'],
             'caption' => ['nullable', 'string', 'max:500'],
-            'image_url' => ['required', 'url', 'max:1000'],
+            'image_url' => ['required', 'url:http,https', 'max:1000'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
@@ -47,7 +47,7 @@ class SlideController extends Controller
         $data = $request->validate([
             'title' => ['sometimes', 'string', 'max:200'],
             'caption' => ['nullable', 'string', 'max:500'],
-            'image_url' => ['sometimes', 'url', 'max:1000'],
+            'image_url' => ['sometimes', 'url:http,https', 'max:1000'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
