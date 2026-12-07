@@ -30,7 +30,9 @@ class LinkController extends Controller
             ->orderBy('team_id')
             ->orderBy('sort_order');
 
-        return LinkResource::collection($query->paginate(50));
+        $perPage = max(1, min((int) $request->integer('per_page', 50), 200));
+
+        return LinkResource::collection($query->paginate($perPage));
     }
 
     public function store(StoreLinkRequest $request): LinkResource
