@@ -1,7 +1,9 @@
 <?php
 
 use App\Http\Controllers\Api\Admin\ActivityLogController;
+use App\Http\Controllers\Api\Admin\ExportController;
 use App\Http\Controllers\Api\Admin\ImportBatchController;
+use App\Http\Controllers\Api\Admin\NewsSyncController;
 use App\Http\Controllers\Api\Admin\PageController as AdminPageController;
 use App\Http\Controllers\Api\Admin\TeamController;
 use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
@@ -127,5 +129,13 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
 
         Route::apiResource('pages', AdminPageController::class)->except(['show']);
         Route::get('/activity-logs', [ActivityLogController::class, 'index']);
+
+        Route::get('/news-sync/logs', [NewsSyncController::class, 'index']);
+        Route::post('/news-sync/run', [NewsSyncController::class, 'runSync']);
+        Route::post('/news-sync/archive', [NewsSyncController::class, 'runArchive']);
+
+        Route::get('/exports/activity-logs', [ExportController::class, 'activityLogs']);
+        Route::get('/exports/users', [ExportController::class, 'users']);
+        Route::get('/exports/evaluations', [ExportController::class, 'evaluations']);
     });
 });
