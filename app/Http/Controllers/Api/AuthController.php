@@ -67,7 +67,7 @@ class AuthController extends Controller
             'failed_attempts' => 0,
             'locked_until' => null,
             'last_login_at' => now(),
-            'last_login_ip' => $request->ip(),
+            'last_login_ip' => ActivityLogger::resolveClientIp($request),
         ])->save();
 
         ActivityLogger::log('login.success', $user);
