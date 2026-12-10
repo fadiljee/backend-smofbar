@@ -56,6 +56,9 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::post('/news', [NewsController::class, 'store']);
     Route::put('/news/{news}', [NewsController::class, 'update']);
     Route::delete('/news/{news}', [NewsController::class, 'destroy']);
+    Route::get('/nerwilis/news-sync/logs', [NewsSyncController::class, 'index']);
+    Route::post('/nerwilis/news-sync/run', [NewsSyncController::class, 'runSync']);
+    Route::post('/nerwilis/news-sync/archive', [NewsSyncController::class, 'runArchive']);
 
     Route::post('/slides', [SlideController::class, 'store']);
     Route::put('/slides/{slide}', [SlideController::class, 'update']);
@@ -129,10 +132,6 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
 
         Route::apiResource('pages', AdminPageController::class)->except(['show']);
         Route::get('/activity-logs', [ActivityLogController::class, 'index']);
-
-        Route::get('/news-sync/logs', [NewsSyncController::class, 'index']);
-        Route::post('/news-sync/run', [NewsSyncController::class, 'runSync']);
-        Route::post('/news-sync/archive', [NewsSyncController::class, 'runArchive']);
 
         Route::get('/exports/activity-logs', [ExportController::class, 'activityLogs']);
         Route::get('/exports/users', [ExportController::class, 'users']);
