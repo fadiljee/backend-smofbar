@@ -7,6 +7,7 @@ use App\Models\News;
 use App\Models\NewsArchive;
 use App\Models\NewsSyncLog;
 use App\Support\ActivityLogger;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -19,9 +20,40 @@ class NewsSyncController extends Controller
 
         $perPage = max(1, min((int) $request->integer('per_page', 15), 50));
 
-        $logs = NewsSyncLog::query()
-            ->orderByDesc('started_at')
-            ->paginate($perPage);
+        $query = NewsSyncLog::query()->orderByDesc('started_at');
+
+        if ($request->filled('status')) {
+            $query->where('status', trim((string) $request->string('status')));
+        }
+
+        if ($request->filled('trigger')) {
+            $query->where('trigger', trim((string) $request->string('trigger')));
+        }
+
+        if ($request->filled('date_from')) {
+            try {
+                $query->where('started_at', '>=', Carbon::parse((string) $request->string('date_from'))->startOfDay());
+            } catch (\Throwable) {
+            }
+        }
+
+        if ($request->filled('date_to')) {
+            try {
+                $query->where('started_at', '<=', Carbon::parse((string) $request->string('date_to'))->endOfDay());
+            } catch (\Throwable) {
+            }
+        }
+
+        if ($request->filled('q')) {
+            $q = '%'.trim((string) $request->string('q')).'%';
+            $query->where(function ($sub) use ($q): void {
+                $sub->where('trigger', 'like', $q)
+                    ->orWhere('status', 'like', $q)
+                    ->orWhere('error', 'like', $q);
+            });
+        }
+
+        $logs = $query->paginate($perPage);
 
         return response()->json([
             'summary' => [
