@@ -7,6 +7,8 @@ use App\Http\Resources\NewsDetailResource;
 use App\Http\Resources\NewsResource;
 use App\Models\News;
 use App\Models\NewsArchive;
+use App\Services\NewsFetcher;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -15,6 +17,15 @@ use Illuminate\Support\Str;
 
 class NewsController extends Controller
 {
+    private function excludeCrimeNews(Builder $query): Builder
+    {
+        foreach (NewsFetcher::crimeKeywords() as $keyword) {
+            $query->whereRaw('LOWER(title) NOT LIKE ?', ['%'.$keyword.'%']);
+        }
+
+        return $query;
+    }
+
     public function index(Request $request): AnonymousResourceCollection
     {
         $perPage = max(1, min((int) $request->integer('per_page', 9), 30));
@@ -24,14 +35,16 @@ class NewsController extends Controller
             ->select(['id', 'news_category_id', 'title', 'url', 'source', 'region', 'image_url', 'published_at'])
             ->with('category:id,slug,name')
             ->when($request->filled('category'), fn ($q) => $q->whereHas('category', fn ($x) => $x->where('slug', $request->string('category'))))
+            ->when($request->filled('region'), fn ($q) => $q->whereRaw('LOWER(region) LIKE ?', ['%'.Str::lower((string) $request->string('region')).'%']))
             ->when($request->filled('q'), function ($q) use ($request, $isMysqlFamily) {
                 $search = (string) $request->string('q');
 
                 return $isMysqlFamily
                     ? $q->whereFullText('title', $search)
                     : $q->where('title', 'like', '%'.$search.'%');
-            })
-            ->orderByDesc('published_at');
+            });
+
+        $this->excludeCrimeNews($query)->orderByDesc('published_at');
 
         return NewsResource::collection($query->paginate($perPage));
     }
@@ -41,17 +54,20 @@ class NewsController extends Controller
         $perPage = max(1, min((int) $request->integer('per_page', 20), 50));
         $isMysqlFamily = in_array(DB::getDriverName(), ['mysql', 'mariadb'], true);
 
-        $rows = NewsArchive::query()
+        $query = NewsArchive::query()
             ->select(['id', 'news_category_id', 'title', 'url', 'source', 'region', 'image_url', 'published_at'])
             ->with('category:id,slug,name')
             ->when($request->filled('year'), fn ($q) => $q->whereYear('published_at', (int) $request->integer('year')))
+            ->when($request->filled('region'), fn ($q) => $q->whereRaw('LOWER(region) LIKE ?', ['%'.Str::lower((string) $request->string('region')).'%']))
             ->when($request->filled('q'), function ($q) use ($request, $isMysqlFamily) {
                 $search = (string) $request->string('q');
 
                 return $isMysqlFamily
                     ? $q->whereFullText('title', $search)
                     : $q->where('title', 'like', '%'.$search.'%');
-            })
+            });
+
+        $rows = $this->excludeCrimeNews($query)
             ->orderByDesc('published_at')
             ->simplePaginate($perPage);
 

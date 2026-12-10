@@ -22,10 +22,88 @@ class NewsFetcher
         'tanjungular',
     ];
 
+    private const CRIME_KEYWORDS = [
+        'kriminal',
+        'kejahatan',
+        'tindak pidana',
+        'pidana',
+        'pembunuhan',
+        'membunuh',
+        'dibunuh',
+        'bunuh diri',
+        'pencurian',
+        'mencuri',
+        'dicuri',
+        'curanmor',
+        'begal',
+        'perampokan',
+        'dirampok',
+        'penipuan',
+        'penggelapan',
+        'narkoba',
+        'narkotika',
+        'sabu',
+        'ganja',
+        'penganiayaan',
+        'aniaya',
+        'pengeroyokan',
+        'tawuran',
+        'penjambretan',
+        'jambret',
+        'pemerkosaan',
+        'pencabulan',
+        'asusila',
+        'kdrt',
+        'tersangka',
+        'terdakwa',
+        'ditangkap',
+        'diringkus',
+        'ringkus',
+        'satreskrim',
+        'reskrim',
+        'polres',
+        'polsek',
+        'polda',
+        'penjara',
+        'lapas',
+        'tahanan',
+        'buronan',
+        'korupsi',
+        'pungli',
+        'perjudian',
+        'judi',
+        'penyelundupan',
+        'vonis',
+        'mayat',
+    ];
+
     private const FEEDS = [
-        'Google News (Bangka Barat)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+OR+Mentok+OR+Muntok+OR+Parittiga+OR+Tempilang&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Bangka Barat)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+OR+Mentok+OR+Muntok+OR+Parittiga+OR+Tempilang+-kriminal+-polres+-ditangkap+-narkoba+-pencurian+-pembunuhan+-tersangka&hl=id&gl=ID&ceid=ID:id',
         'Mongabay Indonesia' => 'https://www.mongabay.co.id/feed/',
     ];
+
+    /**
+     * Daftar kata kunci berita kriminal/kejahatan yang dikecualikan dari Nerwilis.
+     *
+     * @return array<int, string>
+     */
+    public static function crimeKeywords(): array
+    {
+        return self::CRIME_KEYWORDS;
+    }
+
+    public static function isCrimeNews(string $text): bool
+    {
+        $lower = Str::lower($text);
+
+        foreach (self::CRIME_KEYWORDS as $keyword) {
+            if (str_contains($lower, $keyword)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /**
      * Ambil berita dari sumber RSS dan filter untuk wilayah Kabupaten Bangka Barat.
@@ -58,6 +136,10 @@ class NewsFetcher
                     $summary = trim(html_entity_decode(strip_tags((string) $entry->description), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
 
                     if ($title === '' || $url === '') {
+                        continue;
+                    }
+
+                    if (self::isCrimeNews($title.' '.$summary)) {
                         continue;
                     }
 
