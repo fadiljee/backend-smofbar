@@ -9,17 +9,56 @@ use Illuminate\Support\Str;
 
 class NewsFetcher
 {
-    private const REGION_KEYWORDS = [
-        'bangka barat',
-        'mentok',
-        'muntok',
-        'parittiga',
-        'simpang teritip',
-        'jebus',
-        'kelapa',
-        'tempilang',
-        'tanjungkalian',
-        'tanjungular',
+    /**
+     * Lokasi spesifik Bangka Barat yang tidak ambigu (word-boundary match).
+     *
+     * @var array<string, string>
+     */
+    private const UNAMBIGUOUS_REGIONS = [
+        'simpang teritip' => 'Simpang Teritip',
+        'parittiga' => 'Parittiga',
+        'parit tiga' => 'Parittiga',
+        'tanjungkalian' => 'Tanjungkalian',
+        'tanjung kalian' => 'Tanjungkalian',
+        'tanjungular' => 'Tanjungular',
+        'tanjung ular' => 'Tanjungular',
+        'tempilang' => 'Tempilang',
+        'jebus' => 'Jebus',
+        'muntok' => 'Mentok',
+        'kota mentok' => 'Mentok',
+        'kecamatan mentok' => 'Mentok',
+        'kec. mentok' => 'Mentok',
+        'pelabuhan mentok' => 'Mentok',
+        'kecamatan kelapa' => 'Kelapa',
+        'kec. kelapa' => 'Kelapa',
+        'kelurahan kelapa' => 'Kelapa',
+    ];
+
+    /**
+     * Frasa komoditas/tempat di luar Bangka Barat yang mengandung kata "kelapa"
+     * agar tidak salah terdeteksi sebagai Kecamatan Kelapa.
+     */
+    private const NON_REGION_KELAPA_PHRASES = [
+        'kelapa sawit',
+        'kelapa gading',
+        'kelapa dua',
+        'tempurung kelapa',
+        'minyak kelapa',
+        'buah kelapa',
+        'pohon kelapa',
+        'air kelapa',
+        'es kelapa',
+        'santan kelapa',
+        'gula kelapa',
+        'serat kelapa',
+        'sabut kelapa',
+        'daging kelapa',
+        'batok kelapa',
+        'limbah kelapa',
+        'kopra kelapa',
+        'kelapa muda',
+        'kelapa parut',
+        'kelapa hijau',
     ];
 
     private const CRIME_KEYWORDS = [
@@ -79,9 +118,9 @@ class NewsFetcher
 
     private const FEEDS = [
         // Portal Berita & Agregasi Regional Bangka Barat
-        'Google News (Bangka Barat)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+OR+Mentok+OR+Muntok+OR+Parittiga+OR+Tempilang+-kriminal+-polres+-ditangkap+-narkoba+-pencurian+-pembunuhan+-tersangka&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Bangka Barat)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+OR+Muntok+OR+%22Kota+Mentok%22+OR+%22Pelabuhan+Mentok%22+OR+Parittiga+OR+Tempilang+OR+Jebus+OR+%22Simpang+Teritip%22+-kriminal+-polres+-ditangkap+-narkoba+-pencurian+-pembunuhan+-tersangka&hl=id&gl=ID&ceid=ID:id',
         'Google News (Ekonomi & Sektoral Babar)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(ekonomi+OR+inflasi+OR+timah+OR+sawit+OR+lada+OR+pertanian+OR+perikanan+OR+UMKM+OR+APBD)+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
-        'Google News (Kecamatan Babar)' => 'https://news.google.com/rss/search?q=(Jebus+OR+%22Simpang+Teritip%22+OR+Kelapa+OR+Tempilang+OR+Parittiga+OR+Mentok)+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Kecamatan Babar)' => 'https://news.google.com/rss/search?q=(Jebus+OR+%22Simpang+Teritip%22+OR+%22Kecamatan+Kelapa%22+OR+Tempilang+OR+Parittiga+OR+Muntok+OR+%22Kota+Mentok%22)+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
         'Google News (Pemkab & BPS Babar)' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22)+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
         'ANTARA Babel' => 'https://babel.antaranews.com/rss/terkini.xml',
         'Berita Bangka' => 'https://beritabangka.com/feed/',
@@ -196,13 +235,32 @@ class NewsFetcher
     {
         $lower = Str::lower($text);
 
-        foreach (self::REGION_KEYWORDS as $keyword) {
-            if (str_contains($lower, $keyword)) {
-                return Str::title($keyword);
+        // 1. Cek lokasi spesifik Bangka Barat yang tidak ambigu
+        foreach (self::UNAMBIGUOUS_REGIONS as $keyword => $regionLabel) {
+            if (preg_match('/\b'.preg_quote($keyword, '/').'\b/u', $lower) === 1) {
+                return $regionLabel;
             }
         }
 
-        return null;
+        // 2. Cek apakah berita benar-benar menyebut wilayah Bangka Barat
+        $hasBangkaBarat = preg_match('/\bbangka\s+barat\b/u', $lower) === 1
+            || (preg_match('/\bbabar\b/u', $lower) === 1 && preg_match('/\b(bangka|babel|belitung)\b/u', $lower) === 1);
+
+        if (! $hasBangkaBarat) {
+            return null;
+        }
+
+        // 3. Jika sudah pasti konteks Bangka Barat, cek sub-wilayah ambigu (Kelapa / Mentok) secara aman
+        $cleanedForKelapa = str_replace(self::NON_REGION_KELAPA_PHRASES, '', $lower);
+        if (preg_match('/\b(kec\.?\s*kelapa|kecamatan\s+kelapa|desa\s+kelapa|pasar\s+kelapa|di\s+kelapa)\b/u', $cleanedForKelapa) === 1) {
+            return 'Kelapa';
+        }
+
+        if (preg_match('/\bmentok\b/u', $lower) === 1) {
+            return 'Mentok';
+        }
+
+        return 'Bangka Barat';
     }
 
     public function classifyCategory(string $text): string
