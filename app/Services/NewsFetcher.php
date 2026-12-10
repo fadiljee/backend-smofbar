@@ -78,8 +78,19 @@ class NewsFetcher
     ];
 
     private const FEEDS = [
+        // Portal Berita & Agregasi Regional Bangka Barat
         'Google News (Bangka Barat)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+OR+Mentok+OR+Muntok+OR+Parittiga+OR+Tempilang+-kriminal+-polres+-ditangkap+-narkoba+-pencurian+-pembunuhan+-tersangka&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Ekonomi & Sektoral Babar)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(ekonomi+OR+inflasi+OR+timah+OR+sawit+OR+lada+OR+pertanian+OR+perikanan+OR+UMKM+OR+APBD)+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Kecamatan Babar)' => 'https://news.google.com/rss/search?q=(Jebus+OR+%22Simpang+Teritip%22+OR+Kelapa+OR+Tempilang+OR+Parittiga+OR+Mentok)+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Pemkab & BPS Babar)' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22)+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
+        'ANTARA Babel' => 'https://babel.antaranews.com/rss/terkini.xml',
+        'Berita Bangka' => 'https://beritabangka.com/feed/',
         'Mongabay Indonesia' => 'https://www.mongabay.co.id/feed/',
+
+        // Media Sosial Publik (terindeks via Google News RSS)
+        'Facebook (Bangka Barat)' => 'https://news.google.com/rss/search?q=site:facebook.com+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+        'Instagram (Bangka Barat)' => 'https://news.google.com/rss/search?q=site:instagram.com+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+        'YouTube (Bangka Barat)' => 'https://news.google.com/rss/search?q=site:youtube.com+%22Bangka+Barat%22+(ekonomi+OR+berita+OR+pemkab+OR+BPS+OR+mentok)+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
     ];
 
     /**
