@@ -8,13 +8,14 @@ use Illuminate\Support\Facades\DB;
 
 class ArchiveOldNews extends Command
 {
-    protected $signature = 'news:archive {--months=12} {--chunk=500}';
+    protected $signature = 'news:archive {--days=7} {--chunk=500}';
 
-    protected $description = 'Pindahkan berita lama dari tabel news ke news_archives';
+    protected $description = 'Pindahkan berita yang telah lewat 7 hari dari tabel news ke news_archives';
 
     public function handle(): int
     {
-        $cutoff = now()->subMonths((int) $this->option('months'));
+        $days = max(1, (int) $this->option('days'));
+        $cutoff = now()->subDays($days);
         $chunk = max(1, (int) $this->option('chunk'));
         $moved = 0;
 

@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Storage;
 
 Schedule::command('news:sync')->dailyAt('07:00')->withoutOverlapping();
-Schedule::command('news:archive --months=12')->monthlyOn(1, '02:00')->withoutOverlapping();
+Schedule::command('news:archive --days=7')->dailyAt('02:00')->withoutOverlapping();
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
 Schedule::command('auth:clear-resets')->daily();
 

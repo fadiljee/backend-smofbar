@@ -8,15 +8,19 @@ use App\Http\Resources\NewsResource;
 use App\Models\News;
 use App\Models\NewsArchive;
 use App\Services\NewsFetcher;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class NewsController extends Controller
 {
+    private const ARCHIVE_AFTER_DAYS = 7;
+
     private function excludeCrimeNews(Builder $query): Builder
     {
         foreach (NewsFetcher::crimeKeywords() as $keyword) {
@@ -26,12 +30,119 @@ class NewsController extends Controller
         return $query;
     }
 
+    private function applyDateFilters(Builder $query, Request $request): Builder
+    {
+        if ($request->filled('days')) {
+            $days = max(1, min((int) $request->integer('days'), 3650));
+            $query->where('published_at', '>=', now()->subDays($days));
+        }
+
+        if ($request->filled('year')) {
+            $query->whereYear('published_at', (int) $request->integer('year'));
+        }
+
+        if ($request->filled('date_from')) {
+            try {
+                $from = Carbon::parse((string) $request->string('date_from'))->startOfDay();
+                $query->where('published_at', '>=', $from);
+            } catch (\Throwable) {
+                // abaikan tanggal tidak valid
+            }
+        }
+
+        if ($request->filled('date_to')) {
+            try {
+                $to = Carbon::parse((string) $request->string('date_to'))->endOfDay();
+                $query->where('published_at', '<=', $to);
+            } catch (\Throwable) {
+                // abaikan tanggal tidak valid
+            }
+        }
+
+        return $query;
+    }
+
+    /**
+     * Arsipkan otomatis berita yang telah melewati 7 hari ke tabel news_archives.
+     * Dibatasi berjalan maksimal 1x per 5 menit via cache agar tidak membebani request.
+     */
+    private function autoArchiveExpired(): void
+    {
+        if (! Cache::add('news:auto_archive_7d', true, 300)) {
+            return;
+        }
+
+        $cutoff = now()->subDays(self::ARCHIVE_AFTER_DAYS);
+        $ids = News::query()
+            ->where('published_at', '<', $cutoff)
+            ->orderBy('id')
+            ->limit(500)
+            ->pluck('id');
+
+        if ($ids->isEmpty()) {
+            return;
+        }
+
+        DB::transaction(function () use ($ids): void {
+            $placeholders = implode(',', array_fill(0, $ids->count(), '?'));
+            $driver = DB::getDriverName();
+            $insertKeyword = in_array($driver, ['mysql', 'mariadb'], true)
+                ? 'INSERT IGNORE INTO'
+                : 'INSERT OR IGNORE INTO';
+            $nowSql = in_array($driver, ['mysql', 'mariadb'], true)
+                ? 'NOW()'
+                : 'CURRENT_TIMESTAMP';
+
+            DB::statement(
+                "{$insertKeyword} news_archives
+                   (id, news_category_id, title, url, url_hash, title_hash, source, region,
+                    summary, image_url, published_at, fetched_at, created_at, updated_at, archived_at)
+                 SELECT id, news_category_id, title, url, url_hash, title_hash, source, region,
+                        summary, image_url, published_at, fetched_at, created_at, updated_at, {$nowSql}
+                 FROM news WHERE id IN ({$placeholders})",
+                $ids->all()
+            );
+
+            News::whereIn('id', $ids)->delete();
+        });
+    }
+
     public function index(Request $request): AnonymousResourceCollection
     {
+        $this->autoArchiveExpired();
+
         $perPage = max(1, min((int) $request->integer('per_page', 9), 30));
         $isMysqlFamily = in_array(DB::getDriverName(), ['mysql', 'mariadb'], true);
+        $cutoff = now()->subDays(self::ARCHIVE_AFTER_DAYS);
 
         $query = News::query()
+            ->select(['id', 'news_category_id', 'title', 'url', 'source', 'region', 'image_url', 'published_at'])
+            ->with('category:id,slug,name')
+            ->where('published_at', '>=', $cutoff)
+            ->when($request->filled('category'), fn ($q) => $q->whereHas('category', fn ($x) => $x->where('slug', $request->string('category'))))
+            ->when($request->filled('region'), fn ($q) => $q->whereRaw('LOWER(region) LIKE ?', ['%'.Str::lower((string) $request->string('region')).'%']))
+            ->when($request->filled('q'), function ($q) use ($request, $isMysqlFamily) {
+                $search = (string) $request->string('q');
+
+                return $isMysqlFamily
+                    ? $q->whereFullText('title', $search)
+                    : $q->where('title', 'like', '%'.$search.'%');
+            });
+
+        $this->applyDateFilters($query, $request);
+        $this->excludeCrimeNews($query)->orderByDesc('published_at');
+
+        return NewsResource::collection($query->paginate($perPage));
+    }
+
+    public function archive(Request $request): AnonymousResourceCollection
+    {
+        $this->autoArchiveExpired();
+
+        $perPage = max(1, min((int) $request->integer('per_page', 9), 50));
+        $isMysqlFamily = in_array(DB::getDriverName(), ['mysql', 'mariadb'], true);
+
+        $query = NewsArchive::query()
             ->select(['id', 'news_category_id', 'title', 'url', 'source', 'region', 'image_url', 'published_at'])
             ->with('category:id,slug,name')
             ->when($request->filled('category'), fn ($q) => $q->whereHas('category', fn ($x) => $x->where('slug', $request->string('category'))))
@@ -44,39 +155,18 @@ class NewsController extends Controller
                     : $q->where('title', 'like', '%'.$search.'%');
             });
 
+        $this->applyDateFilters($query, $request);
         $this->excludeCrimeNews($query)->orderByDesc('published_at');
 
         return NewsResource::collection($query->paginate($perPage));
     }
 
-    public function archive(Request $request): AnonymousResourceCollection
+    public function show(int $news): NewsDetailResource
     {
-        $perPage = max(1, min((int) $request->integer('per_page', 20), 50));
-        $isMysqlFamily = in_array(DB::getDriverName(), ['mysql', 'mariadb'], true);
+        $item = News::with('category:id,slug,name')->find($news)
+            ?? NewsArchive::with('category:id,slug,name')->findOrFail($news);
 
-        $query = NewsArchive::query()
-            ->select(['id', 'news_category_id', 'title', 'url', 'source', 'region', 'image_url', 'published_at'])
-            ->with('category:id,slug,name')
-            ->when($request->filled('year'), fn ($q) => $q->whereYear('published_at', (int) $request->integer('year')))
-            ->when($request->filled('region'), fn ($q) => $q->whereRaw('LOWER(region) LIKE ?', ['%'.Str::lower((string) $request->string('region')).'%']))
-            ->when($request->filled('q'), function ($q) use ($request, $isMysqlFamily) {
-                $search = (string) $request->string('q');
-
-                return $isMysqlFamily
-                    ? $q->whereFullText('title', $search)
-                    : $q->where('title', 'like', '%'.$search.'%');
-            });
-
-        $rows = $this->excludeCrimeNews($query)
-            ->orderByDesc('published_at')
-            ->simplePaginate($perPage);
-
-        return NewsResource::collection($rows);
-    }
-
-    public function show(News $news): NewsDetailResource
-    {
-        return new NewsDetailResource($news->load('category:id,slug,name'));
+        return new NewsDetailResource($item);
     }
 
     public function store(Request $request): NewsDetailResource
