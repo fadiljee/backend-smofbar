@@ -21,6 +21,10 @@ class TeamContentPolicy
 
     public function create(User $user, TeamOwned|string $model): bool
     {
+        if ($model instanceof Slide && $user->is_super_admin) {
+            return true;
+        }
+
         if ($model instanceof TeamOwned) {
             return $user->isAdminOfTeam($model->ownerTeamCode());
         }
@@ -30,7 +34,7 @@ class TeamContentPolicy
         }
 
         if ($model === Slide::class) {
-            return $user->isAdminOfTeam('humas') || $user->isAdminOfTeam('distribusi');
+            return $user->is_super_admin || $user->isAdminOfTeam('humas') || $user->isAdminOfTeam('distribusi');
         }
 
         if (property_exists($model, 'ownerTeam')) {
@@ -42,11 +46,19 @@ class TeamContentPolicy
 
     public function update(User $user, TeamOwned $model): bool
     {
+        if ($model instanceof Slide && $user->is_super_admin) {
+            return true;
+        }
+
         return $user->isAdminOfTeam($model->ownerTeamCode());
     }
 
     public function delete(User $user, TeamOwned $model): bool
     {
+        if ($model instanceof Slide && $user->is_super_admin) {
+            return true;
+        }
+
         return $user->isAdminOfTeam($model->ownerTeamCode());
     }
 }

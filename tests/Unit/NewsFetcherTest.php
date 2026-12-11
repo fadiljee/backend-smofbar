@@ -11,7 +11,7 @@ class NewsFetcherTest extends TestCase
     {
         $fetcher = new NewsFetcher;
 
-        $this->assertSame('Mentok', $fetcher->detectRegion('Harga beras di Pasar Mentok stabil'));
+        $this->assertSame('Mentok', $fetcher->detectRegion('Harga beras di Kota Mentok stabil'));
         $this->assertSame('Parittiga', $fetcher->detectRegion('Nelayan Parittiga menggelar syukuran laut'));
         $this->assertSame('Bangka Barat', $fetcher->detectRegion('BPS Bangka Barat merilis angka inflasi'));
         $this->assertNull($fetcher->detectRegion('Berita nasional dari Jakarta hari ini'));

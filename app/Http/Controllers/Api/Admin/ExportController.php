@@ -84,7 +84,7 @@ class ExportController extends Controller
             $filename,
             ['ID', 'Waktu', 'Aksi', 'Pengguna', 'NIP', 'Email', 'IP', 'Subjek', 'User Agent'],
             function ($out) use ($query): void {
-                foreach ($query->limit(5000)->cursor() as $log) {
+                foreach ($query->limit(5000)->lazy(200) as $log) {
                     fputcsv($out, [
                         $log->id,
                         $log->created_at?->toDateTimeString() ?? '',
@@ -114,7 +114,7 @@ class ExportController extends Controller
                     ->with(['employee:id,nip,name,position,status', 'teams:id,code,name'])
                     ->orderBy('id');
 
-                foreach ($query->cursor() as $user) {
+                foreach ($query->lazy(200) as $user) {
                     $teamList = $user->teams
                         ->map(fn ($t) => $t->code.'('.$t->pivot->role.')')
                         ->implode('; ');
@@ -151,17 +151,21 @@ class ExportController extends Controller
 
         return $this->streamCsv(
             $filename,
-            ['ID', 'Periode', 'Tahun', 'Responden', 'NIP', 'Jawaban', 'Saran', 'Waktu Kirim'],
+            ['ID', 'Periode', 'Tahun', 'Responden', 'NIP', 'Akses', 'Tampilan', 'Kemudahan', 'Editing', 'Fitur', 'Komentar', 'Waktu Kirim'],
             function ($out) use ($query): void {
-                foreach ($query->cursor() as $row) {
+                foreach ($query->lazy(200) as $row) {
                     fputcsv($out, [
                         $row->id,
                         $this->sanitizeCell($row->period?->name ?? ''),
                         $row->period?->year ?? '',
                         $this->sanitizeCell($row->user?->employee?->name ?? $row->user?->email ?? ''),
                         $this->sanitizeCell($row->user?->employee?->nip ?? ''),
-                        $this->sanitizeCell($row->answers ?? ''),
-                        $this->sanitizeCell($row->suggestion ?? ''),
+                        $row->access,
+                        $row->display,
+                        $row->ease,
+                        $row->editing,
+                        $row->features,
+                        $this->sanitizeCell($row->comment ?? ''),
                         $row->created_at?->toDateTimeString() ?? '',
                     ]);
                 }
