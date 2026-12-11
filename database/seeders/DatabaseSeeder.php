@@ -46,6 +46,7 @@ class DatabaseSeeder extends Seeder
 
         if (! app()->runningUnitTests()) {
             $this->call(PortalContentSeeder::class);
+            $this->call(MacroIndicatorSeeder::class);
         }
     }
 }

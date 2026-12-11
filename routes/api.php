@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Admin\ActivityLogController;
 use App\Http\Controllers\Api\Admin\ExportController;
 use App\Http\Controllers\Api\Admin\ImportBatchController;
 use App\Http\Controllers\Api\Admin\InnovationController as AdminInnovationController;
+use App\Http\Controllers\Api\Admin\MacroIndicatorController as AdminMacroIndicatorController;
 use App\Http\Controllers\Api\Admin\NewsSyncController;
 use App\Http\Controllers\Api\Admin\PageController as AdminPageController;
 use App\Http\Controllers\Api\Admin\TeamController;
@@ -14,6 +15,7 @@ use App\Http\Controllers\Api\EvaluationController;
 use App\Http\Controllers\Api\HrController;
 use App\Http\Controllers\Api\InnovationController;
 use App\Http\Controllers\Api\LinkController;
+use App\Http\Controllers\Api\MacroIndicatorController;
 use App\Http\Controllers\Api\NewsController;
 use App\Http\Controllers\Api\NewsSourceController;
 use App\Http\Controllers\Api\PageController;
@@ -46,6 +48,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/news/{news}', [NewsController::class, 'show']);
     Route::get('/employees', [EmployeeController::class, 'index']);
     Route::get('/slides', [SlideController::class, 'index']);
+    Route::get('/macro-indicators', [MacroIndicatorController::class, 'index']);
     Route::get('/production/pillars', [ProductionController::class, 'pillars']);
     Route::get('/sektoral', [SektoralController::class, 'index']);
     Route::get('/zi/pillars', [ZiController::class, 'pillars']);
@@ -140,6 +143,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
 
         Route::apiResource('pages', AdminPageController::class)->except(['show']);
         Route::apiResource('innovations', AdminInnovationController::class)->except(['show']);
+        Route::apiResource('macro-indicators', AdminMacroIndicatorController::class)->except(['show']);
         Route::get('/activity-logs', [ActivityLogController::class, 'index']);
 
         Route::get('/exports/activity-logs', [ExportController::class, 'activityLogs']);
