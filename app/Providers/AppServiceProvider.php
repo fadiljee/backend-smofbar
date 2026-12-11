@@ -8,6 +8,7 @@ use App\Models\DisciplineRecord;
 use App\Models\Employee;
 use App\Models\EvaluationPeriod;
 use App\Models\EvaluationResponse;
+use App\Models\Innovation;
 use App\Models\Link;
 use App\Models\News;
 use App\Models\NewsArchive;
@@ -79,6 +80,7 @@ class AppServiceProvider extends ServiceProvider
         foreach ([
             Team::class,
             Page::class,
+            Innovation::class,
             Link::class,
             News::class,
             Partner::class,

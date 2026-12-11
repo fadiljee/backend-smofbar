@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Admin\ActivityLogController;
 use App\Http\Controllers\Api\Admin\ExportController;
 use App\Http\Controllers\Api\Admin\ImportBatchController;
+use App\Http\Controllers\Api\Admin\InnovationController as AdminInnovationController;
 use App\Http\Controllers\Api\Admin\NewsSyncController;
 use App\Http\Controllers\Api\Admin\PageController as AdminPageController;
 use App\Http\Controllers\Api\Admin\TeamController;
@@ -11,6 +12,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\EvaluationController;
 use App\Http\Controllers\Api\HrController;
+use App\Http\Controllers\Api\InnovationController;
 use App\Http\Controllers\Api\LinkController;
 use App\Http\Controllers\Api\NewsController;
 use App\Http\Controllers\Api\PageController;
@@ -47,6 +49,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/sektoral', [SektoralController::class, 'index']);
     Route::get('/zi/pillars', [ZiController::class, 'pillars']);
     Route::get('/partners', [PartnerController::class, 'index']);
+    Route::get('/innovations', [InnovationController::class, 'index']);
     Route::get('/hr/awards', [HrController::class, 'awardsIndex']);
     Route::get('/evaluations/periods', [EvaluationController::class, 'periods']);
     Route::post('/evaluations', [EvaluationController::class, 'store']);
@@ -131,6 +134,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
         Route::delete('/teams/{team}/members/{user}', [TeamController::class, 'removeMember']);
 
         Route::apiResource('pages', AdminPageController::class)->except(['show']);
+        Route::apiResource('innovations', AdminInnovationController::class)->except(['show']);
         Route::get('/activity-logs', [ActivityLogController::class, 'index']);
 
         Route::get('/exports/activity-logs', [ExportController::class, 'activityLogs']);

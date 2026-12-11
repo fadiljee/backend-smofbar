@@ -1,0 +1,145 @@
+<?php
+
+namespace Database\Seeders;
+
+use App\Models\Innovation;
+use Illuminate\Database\Seeder;
+
+class InnovationSeeder extends Seeder
+{
+    public function run(): void
+    {
+        $items = [
+            [
+                'slug' => 'istimewa',
+                'code' => '01',
+                'name' => 'ISTIMEWA',
+                'category' => 'Layanan & Portal',
+                'description' => 'Inovasi layanan informasi dan pendampingan statistik terpadu bagi pengguna data di Kabupaten Bangka Barat.',
+                'href' => 'https://bangkabaratkab.bps.go.id/',
+                'internal_page_id' => null,
+                'icon_key' => 'smile',
+                'is_flagship' => true,
+                'flagship_style' => 'dark',
+                'highlights' => ['Informasi Statistik', 'Pendampingan Pengguna Data', 'Layanan Terpadu'],
+                'sort_order' => 1,
+            ],
+            [
+                'slug' => 'sopacak',
+                'code' => '02',
+                'name' => 'SOPACAK',
+                'category' => 'Layanan & Portal',
+                'description' => 'Portal penyusunan, standarisasi, dan pengelolaan Standar Operasional Prosedur (SOP) kerja di lingkungan BPS Kabupaten Bangka Barat.',
+                'href' => 'https://bangkabaratkab.bps.go.id/',
+                'internal_page_id' => null,
+                'icon_key' => 'file-text',
+                'is_flagship' => true,
+                'flagship_style' => 'mint',
+                'highlights' => ['Penyusunan SOP Kerja', 'Standarisasi Alur Kerja', 'Dokumentasi Prosedur'],
+                'sort_order' => 2,
+            ],
+            [
+                'slug' => 'all-in-1-pst',
+                'code' => '03',
+                'name' => 'All in 1 PST',
+                'category' => 'Layanan & Portal',
+                'description' => 'Portal satu pintu Pelayanan Statistik Terpadu (PST) untuk konsultasi, permintaan data, dan rujukan layanan.',
+                'href' => 'https://sites.google.com/',
+                'internal_page_id' => null,
+                'icon_key' => 'globe',
+                'is_flagship' => false,
+                'flagship_style' => null,
+                'highlights' => null,
+                'sort_order' => 3,
+            ],
+            [
+                'slug' => 'smofbar',
+                'code' => '04',
+                'name' => 'SMOFBAR',
+                'category' => 'Layanan & Portal',
+                'description' => 'Smart Office BPS Kabupaten Bangka Barat sebagai pusat navigasi kerja lintas fungsi dan dokumen internal.',
+                'href' => 'https://bangkabaratkab.bps.go.id/',
+                'internal_page_id' => '01',
+                'icon_key' => 'layout',
+                'is_flagship' => false,
+                'flagship_style' => null,
+                'highlights' => null,
+                'sort_order' => 4,
+            ],
+            [
+                'slug' => 'simorat',
+                'code' => '05',
+                'name' => 'SIMORAT',
+                'category' => 'Administrasi & Data',
+                'description' => 'Sistem monitoring persuratan dan tata kelola administrasi internal Subbagian Umum.',
+                'href' => 'https://sites.google.com/',
+                'internal_page_id' => null,
+                'icon_key' => 'file-text',
+                'is_flagship' => false,
+                'flagship_style' => null,
+                'highlights' => null,
+                'sort_order' => 5,
+            ],
+            [
+                'slug' => 'vhts-early-check',
+                'code' => '06',
+                'name' => 'VHTS Early Check',
+                'category' => 'Monitoring & Survei',
+                'description' => 'Alat bantu pemeriksaan awal kewajaran isian dan ketepatan waktu pelaporan Survei Jasa Akomodasi (VHTS).',
+                'href' => 'https://bangkabaratkab.bps.go.id/',
+                'internal_page_id' => null,
+                'icon_key' => 'building',
+                'is_flagship' => false,
+                'flagship_style' => null,
+                'highlights' => null,
+                'sort_order' => 6,
+            ],
+            [
+                'slug' => 'shpb-online-mobile',
+                'code' => '07',
+                'name' => 'SHPB Online Mobile',
+                'category' => 'Monitoring & Survei',
+                'description' => 'Akses pencatatan dan pemantauan Survei Harga Perdagangan Besar (SHPB) berbasis perangkat mobile.',
+                'href' => 'https://bangkabaratkab.bps.go.id/',
+                'internal_page_id' => null,
+                'icon_key' => 'smartphone',
+                'is_flagship' => false,
+                'flagship_style' => null,
+                'highlights' => null,
+                'sort_order' => 7,
+            ],
+            [
+                'slug' => 'simodda',
+                'code' => '08',
+                'name' => 'SIMODDA',
+                'category' => 'Administrasi & Data',
+                'description' => 'Sistem pendukung penyusunan, kompilasi, dan pemutakhiran data Daerah Dalam Angka (DDA).',
+                'href' => 'https://bangkabaratkab.bps.go.id/publication',
+                'internal_page_id' => null,
+                'icon_key' => 'book-open',
+                'is_flagship' => false,
+                'flagship_style' => null,
+                'highlights' => null,
+                'sort_order' => 8,
+            ],
+            [
+                'slug' => 'sigap-nr',
+                'code' => '09',
+                'name' => 'SIGAP-NR',
+                'category' => 'Monitoring & Survei',
+                'description' => 'Inovasi pengawasan, pengendalian lapangan, dan percepatan tindak lanjut indikator Neraca Wilayah.',
+                'href' => 'https://bangkabaratkab.bps.go.id/',
+                'internal_page_id' => null,
+                'icon_key' => 'activity',
+                'is_flagship' => false,
+                'flagship_style' => null,
+                'highlights' => null,
+                'sort_order' => 9,
+            ],
+        ];
+
+        foreach ($items as $item) {
+            Innovation::updateOrCreate(['slug' => $item['slug']], $item + ['is_active' => true]);
+        }
+    }
+}
