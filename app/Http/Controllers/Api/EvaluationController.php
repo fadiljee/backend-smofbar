@@ -13,13 +13,49 @@ use Illuminate\Http\Response;
 
 class EvaluationController extends Controller
 {
-    public function periods(): JsonResponse
+    public function periods(Request $request): JsonResponse
     {
+        $userId = $request->user()?->id;
+        $today = now()->toDateString();
+
+        $submittedPeriodIds = $userId
+            ? EvaluationResponse::query()
+                ->where('user_id', $userId)
+                ->pluck('evaluation_period_id')
+                ->flip()
+            : collect();
+
         $periods = EvaluationPeriod::query()
             ->withCount('responses')
+            ->withAvg('responses as avg_access', 'access')
+            ->withAvg('responses as avg_display', 'display')
+            ->withAvg('responses as avg_ease', 'ease')
+            ->withAvg('responses as avg_editing', 'editing')
+            ->withAvg('responses as avg_features', 'features')
             ->orderByDesc('year')
             ->orderByDesc('opened_at')
-            ->get();
+            ->get()
+            ->map(function (EvaluationPeriod $p) use ($today, $submittedPeriodIds) {
+                $opened = $p->opened_at->toDateString();
+                $closed = $p->closed_at?->toDateString();
+                $isOpen = $opened <= $today && ($closed === null || $closed >= $today);
+
+                return [
+                    'id' => $p->id,
+                    'name' => $p->name,
+                    'year' => $p->year,
+                    'opened_at' => $opened,
+                    'closed_at' => $closed,
+                    'is_open' => $isOpen,
+                    'has_submitted' => $submittedPeriodIds->has($p->id),
+                    'responses_count' => (int) ($p->responses_count ?? 0),
+                    'avg_access' => $p->avg_access !== null ? round((float) $p->avg_access, 2) : null,
+                    'avg_display' => $p->avg_display !== null ? round((float) $p->avg_display, 2) : null,
+                    'avg_ease' => $p->avg_ease !== null ? round((float) $p->avg_ease, 2) : null,
+                    'avg_editing' => $p->avg_editing !== null ? round((float) $p->avg_editing, 2) : null,
+                    'avg_features' => $p->avg_features !== null ? round((float) $p->avg_features, 2) : null,
+                ];
+            });
 
         return response()->json(['data' => $periods]);
     }
@@ -66,7 +102,10 @@ class EvaluationController extends Controller
 
     public function responses(Request $request): JsonResponse
     {
-        abort_unless($request->user()->isAdminOfTeam('evaluasi'), 403);
+        abort_unless(
+            $request->user()->is_super_admin || $request->user()->isAdminOfTeam('evaluasi'),
+            403
+        );
 
         $responses = EvaluationResponse::query()
             ->with(['period:id,name,year', 'user.employee:id,name'])
