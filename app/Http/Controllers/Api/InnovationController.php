@@ -31,7 +31,8 @@ class InnovationController extends Controller
                     'flagship_style',
                     'highlights',
                     'sort_order',
-                ]);
+                ])
+                ->toArray();
         });
 
         return response()->json(['data' => $items]);
