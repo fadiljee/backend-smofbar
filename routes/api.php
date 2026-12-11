@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\HrController;
 use App\Http\Controllers\Api\InnovationController;
 use App\Http\Controllers\Api\LinkController;
 use App\Http\Controllers\Api\NewsController;
+use App\Http\Controllers\Api\NewsSourceController;
 use App\Http\Controllers\Api\PageController;
 use App\Http\Controllers\Api\PartnerController;
 use App\Http\Controllers\Api\PasswordResetController;
@@ -62,6 +63,10 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/nerwilis/news-sync/logs', [NewsSyncController::class, 'index']);
     Route::post('/nerwilis/news-sync/run', [NewsSyncController::class, 'runSync']);
     Route::post('/nerwilis/news-sync/archive', [NewsSyncController::class, 'runArchive']);
+    Route::get('/nerwilis/news-sources', [NewsSourceController::class, 'index']);
+    Route::post('/nerwilis/news-sources', [NewsSourceController::class, 'store']);
+    Route::put('/nerwilis/news-sources/{newsSource}', [NewsSourceController::class, 'update']);
+    Route::delete('/nerwilis/news-sources/{newsSource}', [NewsSourceController::class, 'destroy']);
 
     Route::post('/slides', [SlideController::class, 'store']);
     Route::put('/slides/{slide}', [SlideController::class, 'update']);

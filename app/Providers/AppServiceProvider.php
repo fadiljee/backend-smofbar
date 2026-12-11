@@ -12,6 +12,7 @@ use App\Models\Innovation;
 use App\Models\Link;
 use App\Models\News;
 use App\Models\NewsArchive;
+use App\Models\NewsSource;
 use App\Models\Page;
 use App\Models\Partner;
 use App\Models\PpnpnEvaluation;
@@ -58,6 +59,7 @@ class AppServiceProvider extends ServiceProvider
             Link::class,
             News::class,
             NewsArchive::class,
+            NewsSource::class,
             Partner::class,
             ProductionPillar::class,
             ProductionSurvey::class,
@@ -83,6 +85,7 @@ class AppServiceProvider extends ServiceProvider
             Innovation::class,
             Link::class,
             News::class,
+            NewsSource::class,
             Partner::class,
             ProductionPillar::class,
             ProductionSurvey::class,

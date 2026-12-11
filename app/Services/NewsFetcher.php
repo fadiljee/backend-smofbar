@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\NewsCategory;
+use App\Models\NewsSource;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
@@ -155,8 +157,57 @@ class NewsFetcher
         return false;
     }
 
+    private const SOCIAL_HOSTS = [
+        'instagram.com',
+        'facebook.com',
+        'fb.com',
+        'tiktok.com',
+        'x.com',
+        'twitter.com',
+        'youtube.com',
+    ];
+
     /**
-     * Ambil berita dari sumber RSS dan filter untuk wilayah Kabupaten Bangka Barat.
+     * Validasi URL publik yang aman (mencegah SSRF ke localhost / IP privat).
+     */
+    public static function isSafePublicUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (! is_array($parts)) {
+            return false;
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+            return false;
+        }
+
+        if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+            return false;
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        }
+
+        $resolved = gethostbynamel($host);
+        if ($resolved === false) {
+            return true; // biarkan HTTP client gagal wajar jika DNS sementara tak terjangkau
+        }
+
+        foreach ($resolved as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Ambil berita dari sumber RSS/portal/sosmed aktif di DB (fallback ke FEEDS bawaan).
      *
      * @return array<int, array<string, mixed>>
      */
@@ -165,70 +216,218 @@ class NewsFetcher
         $categories = NewsCategory::pluck('id', 'slug');
         $items = [];
 
-        foreach (self::FEEDS as $defaultSource => $feedUrl) {
-            try {
-                $response = Http::timeout(10)
-                    ->withUserAgent('SMOFBAR-NewsBot/1.0 (+BPS Bangka Barat)')
-                    ->get($feedUrl);
+        $dbSources = NewsSource::query()->where('is_active', true)->orderBy('id')->get();
 
-                if (! $response->successful()) {
-                    continue;
-                }
-
-                $xml = @simplexml_load_string($response->body(), 'SimpleXMLElement', LIBXML_NOCDATA | LIBXML_NONET);
-                if (! $xml || ! isset($xml->channel->item)) {
-                    continue;
-                }
-
-                foreach ($xml->channel->item as $entry) {
-                    $title = trim(html_entity_decode(strip_tags((string) $entry->title), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-                    $url = trim((string) $entry->link);
-                    $summary = trim(html_entity_decode(strip_tags((string) $entry->description), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-
-                    if ($title === '' || $url === '') {
-                        continue;
-                    }
-
-                    if (self::isCrimeNews($title.' '.$summary)) {
-                        continue;
-                    }
-
-                    $region = $this->detectRegion($title.' '.$summary);
-                    if ($region === null) {
-                        continue;
-                    }
-
-                    $source = isset($entry->source) && trim((string) $entry->source) !== ''
-                        ? trim((string) $entry->source)
-                        : $defaultSource;
-
-                    $publishedAt = now();
-                    if (isset($entry->pubDate) && trim((string) $entry->pubDate) !== '') {
-                        try {
-                            $publishedAt = Carbon::parse((string) $entry->pubDate)->setTimezone(config('app.timezone', 'Asia/Jakarta'));
-                        } catch (\Throwable) {
-                            $publishedAt = now();
-                        }
-                    }
-
-                    $categorySlug = $this->classifyCategory($title.' '.$summary);
-
-                    $items[] = [
-                        'category_id' => $categories[$categorySlug] ?? $categories['umum'] ?? null,
-                        'title' => $title,
-                        'url' => $url,
-                        'source' => mb_substr($source, 0, 100),
-                        'region' => $region,
-                        'summary' => $summary !== '' ? $summary : null,
-                        'published_at' => $publishedAt,
-                    ];
-                }
-            } catch (\Throwable) {
-                continue;
+        if ($dbSources->isNotEmpty()) {
+            foreach ($dbSources as $src) {
+                $result = $this->fetchSingleSource($src->name, $src->url, $categories);
+                $src->update([
+                    'last_fetched_at' => now(),
+                    'last_status' => $result['status'],
+                    'last_error' => $result['error'],
+                    'last_items_count' => count($result['items']),
+                ]);
+                array_push($items, ...$result['items']);
             }
+
+            return $items;
+        }
+
+        foreach (self::FEEDS as $defaultSource => $feedUrl) {
+            $result = $this->fetchSingleSource($defaultSource, $feedUrl, $categories);
+            array_push($items, ...$result['items']);
         }
 
         return $items;
+    }
+
+    /**
+     * @return array{status: string, error: ?string, items: array<int, array<string, mixed>>}
+     */
+    private function fetchSingleSource(string $defaultSource, string $rawUrl, Collection $categories): array
+    {
+        if (! self::isSafePublicUrl($rawUrl)) {
+            return ['status' => 'failed', 'error' => 'URL tidak diizinkan (non-publik).', 'items' => []];
+        }
+
+        try {
+            $targetUrl = $this->resolveFeedUrl($rawUrl);
+            if (! self::isSafePublicUrl($targetUrl)) {
+                return ['status' => 'failed', 'error' => 'URL feed hasil resolve tidak aman.', 'items' => []];
+            }
+
+            $response = Http::timeout(10)
+                ->withUserAgent('SMOFBAR-NewsBot/1.0 (+BPS Bangka Barat)')
+                ->get($targetUrl);
+
+            if (! $response->successful()) {
+                return ['status' => 'failed', 'error' => 'HTTP '.$response->status(), 'items' => []];
+            }
+
+            $body = $response->body();
+            $xml = @simplexml_load_string($body, 'SimpleXMLElement', LIBXML_NOCDATA | LIBXML_NONET);
+
+            // Jika bukan XML feed langsung (mis. halaman portal HTML), coba auto-discover <link rel="alternate"> atau fallback Google News site:
+            if (! $xml || (! isset($xml->channel->item) && ! isset($xml->entry))) {
+                $discovered = $this->discoverFeedFromHtml($body, $targetUrl);
+                $fallbackUrl = $discovered ?: $this->buildGoogleNewsSiteFeed($rawUrl);
+
+                if (! self::isSafePublicUrl($fallbackUrl)) {
+                    return ['status' => 'failed', 'error' => 'Feed RSS tidak ditemukan.', 'items' => []];
+                }
+
+                $retry = Http::timeout(10)
+                    ->withUserAgent('SMOFBAR-NewsBot/1.0 (+BPS Bangka Barat)')
+                    ->get($fallbackUrl);
+
+                if (! $retry->successful()) {
+                    return ['status' => 'failed', 'error' => 'Fallback HTTP '.$retry->status(), 'items' => []];
+                }
+
+                $xml = @simplexml_load_string($retry->body(), 'SimpleXMLElement', LIBXML_NOCDATA | LIBXML_NONET);
+                if (! $xml || (! isset($xml->channel->item) && ! isset($xml->entry))) {
+                    return ['status' => 'empty', 'error' => 'Format feed tidak dikenali.', 'items' => []];
+                }
+            }
+
+            $entries = isset($xml->channel->item) ? $xml->channel->item : $xml->entry;
+            $collected = [];
+
+            foreach ($entries as $entry) {
+                $title = trim(html_entity_decode(strip_tags((string) $entry->title), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+                // Dukung RSS <link>text</link> dan Atom <link href="..."/>
+                $url = trim((string) $entry->link);
+                if ($url === '' && isset($entry->link['href'])) {
+                    $url = trim((string) $entry->link['href']);
+                }
+
+                $rawDesc = isset($entry->description) ? (string) $entry->description : (string) ($entry->summary ?? $entry->content ?? '');
+                $summary = trim(html_entity_decode(strip_tags($rawDesc), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+                if ($title === '' || $url === '') {
+                    continue;
+                }
+
+                if (self::isCrimeNews($title.' '.$summary)) {
+                    continue;
+                }
+
+                $region = $this->detectRegion($title.' '.$summary);
+                if ($region === null) {
+                    continue;
+                }
+
+                $source = isset($entry->source) && trim((string) $entry->source) !== ''
+                    ? trim((string) $entry->source)
+                    : $defaultSource;
+
+                $publishedAt = now();
+                $rawDate = trim((string) ($entry->pubDate ?? $entry->published ?? $entry->updated ?? ''));
+                if ($rawDate !== '') {
+                    try {
+                        $publishedAt = Carbon::parse($rawDate)->setTimezone(config('app.timezone', 'Asia/Jakarta'));
+                    } catch (\Throwable) {
+                        $publishedAt = now();
+                    }
+                }
+
+                $categorySlug = $this->classifyCategory($title.' '.$summary);
+
+                $collected[] = [
+                    'category_id' => $categories[$categorySlug] ?? $categories['umum'] ?? null,
+                    'title' => $title,
+                    'url' => $url,
+                    'source' => mb_substr($source, 0, 100),
+                    'region' => $region,
+                    'summary' => $summary !== '' ? $summary : null,
+                    'published_at' => $publishedAt,
+                ];
+            }
+
+            return [
+                'status' => count($collected) > 0 ? 'ok' : 'empty',
+                'error' => null,
+                'items' => $collected,
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'status' => 'failed',
+                'error' => mb_substr($e->getMessage(), 0, 250),
+                'items' => [],
+            ];
+        }
+    }
+
+    private function resolveFeedUrl(string $rawUrl): string
+    {
+        $parts = parse_url($rawUrl);
+        $host = strtolower(preg_replace('/^www\./', '', (string) ($parts['host'] ?? '')));
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+
+        // YouTube RSS resmi sudah valid
+        if ($host === 'youtube.com' && str_starts_with($path, 'feeds/videos.xml')) {
+            return $rawUrl;
+        }
+
+        // Link sosmed langsung -> ubah ke Google News RSS site:<host>/<handle> agar stabil di shared hosting
+        foreach (self::SOCIAL_HOSTS as $socialHost) {
+            if ($host === $socialHost || str_ends_with($host, '.'.$socialHost)) {
+                return $this->buildGoogleNewsSiteFeed($rawUrl);
+            }
+        }
+
+        return $rawUrl;
+    }
+
+    private function buildGoogleNewsSiteFeed(string $rawUrl): string
+    {
+        $parts = parse_url($rawUrl);
+        $host = strtolower(preg_replace('/^www\./', '', (string) ($parts['host'] ?? '')));
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+        $firstSegment = $path !== '' ? explode('/', $path)[0] : '';
+
+        $siteQuery = ($firstSegment !== '' && ! str_contains($firstSegment, '.'))
+            ? "site:{$host}/{$firstSegment}"
+            : "site:{$host}";
+
+        $query = urlencode("{$siteQuery} \"Bangka Barat\" -kriminal -polres -ditangkap -narkoba");
+
+        return "https://news.google.com/rss/search?q={$query}&hl=id&gl=ID&ceid=ID:id";
+    }
+
+    private function discoverFeedFromHtml(string $html, string $baseUrl): ?string
+    {
+        if (! preg_match_all('/<link[^>]+rel=["\']alternate["\'][^>]*>/i', $html, $matches)) {
+            return null;
+        }
+
+        foreach ($matches[0] as $tag) {
+            if (! preg_match('/type=["\']application\/(rss|atom)\+xml["\']/i', $tag)) {
+                continue;
+            }
+            if (! preg_match('/href=["\']([^"\']+)["\']/i', $tag, $hrefMatch)) {
+                continue;
+            }
+
+            $href = html_entity_decode(trim($hrefMatch[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if ($href === '') {
+                continue;
+            }
+
+            if (str_starts_with($href, 'http://') || str_starts_with($href, 'https://')) {
+                return $href;
+            }
+
+            $base = parse_url($baseUrl);
+            if (! empty($base['scheme']) && ! empty($base['host'])) {
+                $prefix = $base['scheme'].'://'.$base['host'];
+
+                return str_starts_with($href, '/') ? $prefix.$href : $prefix.'/'.$href;
+            }
+        }
+
+        return null;
     }
 
     public function detectRegion(string $text): ?string

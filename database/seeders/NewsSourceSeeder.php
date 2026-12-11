@@ -1,0 +1,37 @@
+<?php
+
+namespace Database\Seeders;
+
+use App\Models\NewsSource;
+use Illuminate\Database\Seeder;
+
+class NewsSourceSeeder extends Seeder
+{
+    public function run(): void
+    {
+        $defaults = [
+            ['name' => 'Google News (Bangka Barat)', 'type' => 'rss', 'url' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+OR+Muntok+OR+%22Kota+Mentok%22+OR+%22Pelabuhan+Mentok%22+OR+Parittiga+OR+Tempilang+OR+Jebus+OR+%22Simpang+Teritip%22+-kriminal+-polres+-ditangkap+-narkoba+-pencurian+-pembunuhan+-tersangka&hl=id&gl=ID&ceid=ID:id'],
+            ['name' => 'Google News (Ekonomi & Sektoral Babar)', 'type' => 'rss', 'url' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(ekonomi+OR+inflasi+OR+timah+OR+sawit+OR+lada+OR+pertanian+OR+perikanan+OR+UMKM+OR+APBD)+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id'],
+            ['name' => 'Google News (Kecamatan Babar)', 'type' => 'rss', 'url' => 'https://news.google.com/rss/search?q=(Jebus+OR+%22Simpang+Teritip%22+OR+%22Kecamatan+Kelapa%22+OR+Tempilang+OR+Parittiga+OR+Muntok+OR+%22Kota+Mentok%22)+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id'],
+            ['name' => 'Google News (Pemkab & BPS Babar)', 'type' => 'rss', 'url' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22)+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id'],
+            ['name' => 'ANTARA Babel', 'type' => 'rss', 'url' => 'https://babel.antaranews.com/rss/terkini.xml'],
+            ['name' => 'Berita Bangka', 'type' => 'rss', 'url' => 'https://beritabangka.com/feed/'],
+            ['name' => 'Mongabay Indonesia', 'type' => 'rss', 'url' => 'https://www.mongabay.co.id/feed/'],
+            ['name' => 'Facebook (Bangka Barat)', 'type' => 'social', 'url' => 'https://news.google.com/rss/search?q=site:facebook.com+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id'],
+            ['name' => 'Instagram (Bangka Barat)', 'type' => 'social', 'url' => 'https://news.google.com/rss/search?q=site:instagram.com+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id'],
+            ['name' => 'YouTube (Bangka Barat)', 'type' => 'social', 'url' => 'https://news.google.com/rss/search?q=site:youtube.com+%22Bangka+Barat%22+(ekonomi+OR+berita+OR+pemkab+OR+BPS+OR+mentok)+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id'],
+        ];
+
+        foreach ($defaults as $src) {
+            NewsSource::updateOrCreate(
+                ['url_hash' => hash('sha256', $src['url'])],
+                [
+                    'name' => $src['name'],
+                    'url' => $src['url'],
+                    'type' => $src['type'],
+                    'is_active' => true,
+                ]
+            );
+        }
+    }
+}
