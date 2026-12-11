@@ -18,6 +18,22 @@ class LinkController extends Controller
     public function index(Request $request): AnonymousResourceCollection
     {
         $user = $request->user();
+        $section = $request->string('section')->toString();
+
+        // Tautan khusus Beranda (home_matriks) dapat dibaca oleh seluruh pengguna terautentikasi
+        if ($section === 'home_matriks') {
+            $query = Link::query()
+                ->with('team:id,code,name')
+                ->where('section', 'home_matriks')
+                ->when(! $user->is_super_admin, fn ($q) => $q->where('is_active', true))
+                ->orderBy('sort_order')
+                ->orderBy('id');
+
+            $perPage = max(1, min((int) $request->integer('per_page', 50), 200));
+
+            return LinkResource::collection($query->paginate($perPage));
+        }
+
         abort_unless($user->canManageTeamContent(), 403);
 
         $query = Link::query()
@@ -27,6 +43,7 @@ class LinkController extends Controller
                 Team::whereIn('code', $user->adminTeamCodes())->pluck('id')
             )
             ->when($request->filled('team_id'), fn ($q) => $q->where('team_id', (int) $request->integer('team_id')))
+            ->when($request->filled('section'), fn ($q) => $q->where('section', $section))
             ->orderBy('team_id')
             ->orderBy('sort_order');
 

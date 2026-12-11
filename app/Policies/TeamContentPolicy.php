@@ -25,6 +25,10 @@ class TeamContentPolicy
             return true;
         }
 
+        if ($model instanceof Link && $model->section === 'home_matriks' && $user->is_super_admin) {
+            return true;
+        }
+
         if ($model instanceof TeamOwned) {
             return $user->isAdminOfTeam($model->ownerTeamCode());
         }
@@ -50,12 +54,20 @@ class TeamContentPolicy
             return true;
         }
 
+        if ($model instanceof Link && $model->section === 'home_matriks' && $user->is_super_admin) {
+            return true;
+        }
+
         return $user->isAdminOfTeam($model->ownerTeamCode());
     }
 
     public function delete(User $user, TeamOwned $model): bool
     {
         if ($model instanceof Slide && $user->is_super_admin) {
+            return true;
+        }
+
+        if ($model instanceof Link && $model->section === 'home_matriks' && $user->is_super_admin) {
             return true;
         }
 

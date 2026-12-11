@@ -7,10 +7,18 @@ use App\Models\Slide;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class SlideController extends Controller
 {
+    private const ALLOWED_CONTEXTS = [
+        'potret',
+        'struktur_tim',
+        'distribusi_dokumentasi',
+        'distribusi_inflasi',
+    ];
+
     public function index(Request $request): JsonResponse
     {
         $slides = Slide::query()
@@ -25,16 +33,26 @@ class SlideController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'context' => ['required', Rule::in(['potret', 'distribusi_dokumentasi', 'distribusi_inflasi'])],
+            'context' => ['required', Rule::in(self::ALLOWED_CONTEXTS)],
             'title' => ['required', 'string', 'max:200'],
             'caption' => ['nullable', 'string', 'max:500'],
-            'image_url' => ['required', 'url:http,https', 'max:1000'],
+            'image' => ['required_without:image_url', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:3072'],
+            'image_url' => ['required_without:image', 'nullable', 'url:http,https', 'max:1000'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
 
-        $slide = new Slide($data);
+        $slide = new Slide(['context' => $data['context']]);
         $this->authorize('create', $slide);
+
+        if ($request->hasFile('image')) {
+            $path = $request->file('image')->store('slides', 'public');
+            $data['image_url'] = url(Storage::url($path));
+        }
+
+        unset($data['image']);
+
+        $slide->fill($data);
         $slide->save();
 
         return response()->json(['data' => $slide], 201);
@@ -47,10 +65,22 @@ class SlideController extends Controller
         $data = $request->validate([
             'title' => ['sometimes', 'string', 'max:200'],
             'caption' => ['nullable', 'string', 'max:500'],
-            'image_url' => ['sometimes', 'url:http,https', 'max:1000'],
+            'image' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:3072'],
+            'image_url' => ['sometimes', 'nullable', 'url:http,https', 'max:1000'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
+
+        if ($request->hasFile('image')) {
+            $oldUrl = $slide->image_url;
+            $path = $request->file('image')->store('slides', 'public');
+            $data['image_url'] = url(Storage::url($path));
+            $this->deleteLocalSlideFile($oldUrl);
+        } elseif (array_key_exists('image_url', $data) && empty($data['image_url'])) {
+            unset($data['image_url']);
+        }
+
+        unset($data['image']);
 
         $slide->update($data);
 
@@ -60,8 +90,22 @@ class SlideController extends Controller
     public function destroy(Slide $slide): Response
     {
         $this->authorize('delete', $slide);
+        $oldUrl = $slide->image_url;
         $slide->delete();
+        $this->deleteLocalSlideFile($oldUrl);
 
         return response()->noContent();
+    }
+
+    private function deleteLocalSlideFile(?string $imageUrl): void
+    {
+        if (! $imageUrl) {
+            return;
+        }
+        $parsedPath = parse_url($imageUrl, PHP_URL_PATH);
+        if (is_string($parsedPath) && str_starts_with($parsedPath, '/storage/slides/')) {
+            $relative = ltrim(substr($parsedPath, strlen('/storage/')), '/');
+            Storage::disk('public')->delete($relative);
+        }
     }
 }

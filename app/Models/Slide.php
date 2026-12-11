@@ -18,6 +18,10 @@ class Slide extends Model implements TeamOwned
 
     public function ownerTeamCode(): string
     {
-        return $this->context === 'potret' ? 'humas' : 'distribusi';
+        return match ($this->context) {
+            'potret' => 'humas',
+            'struktur_tim' => '__super_admin__',
+            default => 'distribusi',
+        };
     }
 }
