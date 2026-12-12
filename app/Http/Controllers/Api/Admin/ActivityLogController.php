@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class ActivityLogController extends Controller
 {
@@ -21,8 +22,8 @@ class ActivityLogController extends Controller
             ->with('user.employee:id,nip,name')
             ->when($action !== '', fn ($q) => $q->where('action', $action))
             ->when($request->filled('user_id'), fn ($q) => $q->where('user_id', (int) $request->integer('user_id')))
-            ->when($dateFrom !== '', fn ($q) => $q->whereDate('created_at', '>=', $dateFrom))
-            ->when($dateTo !== '', fn ($q) => $q->whereDate('created_at', '<=', $dateTo))
+            ->when($dateFrom !== '', fn ($q) => $q->where('created_at', '>=', $dateFrom . ' 00:00:00'))
+            ->when($dateTo !== '', fn ($q) => $q->where('created_at', '<=', $dateTo . ' 23:59:59'))
             ->when($search !== '', function ($q) use ($search) {
                 $like = '%' . $search . '%';
                 $q->where(function ($sub) use ($like) {
@@ -41,11 +42,12 @@ class ActivityLogController extends Controller
             ->orderByDesc('id')
             ->paginate($perPage);
 
-        $availableActions = ActivityLog::query()
+        $availableActions = Cache::remember('admin:activity_logs:actions', 600, fn () => ActivityLog::query()
             ->select('action')
             ->distinct()
             ->orderBy('action')
-            ->pluck('action');
+            ->pluck('action')
+            ->all());
 
         $payload = $logs->toArray();
         $payload['available_actions'] = $availableActions;

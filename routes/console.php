@@ -23,6 +23,4 @@ Schedule::call(function (): void {
         });
 })->daily();
 
-Schedule::call(function (): void {
-    DB::table('activity_logs')->where('created_at', '<', now()->subMonths(24))->delete();
-})->monthly();
+Schedule::command('model:prune')->dailyAt('02:30')->withoutOverlapping();
