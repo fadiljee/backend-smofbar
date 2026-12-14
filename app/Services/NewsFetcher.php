@@ -462,18 +462,136 @@ class NewsFetcher
         return 'Bangka Barat';
     }
 
+    /**
+     * Daftar kata kunci kategori berbasis word-boundary agar tidak salah cocok
+     * terhadap imbuhan bahasa Indonesia (mis. "diberikan"/"menyajikan" != "ikan",
+     * "Belo Laut" != "laut", "teladan" != "lada").
+     *
+     * @var array<string, array<int, string>>
+     */
+    private const CATEGORY_PATTERNS = [
+        'pertambangan' => [
+            '/\btimah\b/u',
+            '/\bpertambangan\b/u',
+            '/\btambang\b/u',
+            '/\bsmelter\b/u',
+            '/\bmineral\b/u',
+            '/\bnikel\b/u',
+            '/\bbauksit\b/u',
+            '/\bpt\s+timah\b/u',
+            '/\bti\s+ilegal\b/u',
+        ],
+        'pertanian' => [
+            '/\bpertanian\b/u',
+            '/\bpetani\b/u',
+            '/\bkelapa\s+sawit\b/u',
+            '/\bsawit\b/u',
+            '/\blada\b/u',
+            '/\bperkebunan\b/u',
+            '/\bkebun\b/u',
+            '/\bpadi\b/u',
+            '/\bberas\b/u',
+            '/\bpanen\b/u',
+            '/\balsintan\b/u',
+            '/\bpupuk\b/u',
+            '/\bpeternakan\b/u',
+            '/\bholtikultura\b/u',
+            '/\bhortikultura\b/u',
+            '/\bkomoditas\s+pangan\b/u',
+        ],
+        'perikanan' => [
+            '/\bperikanan\b/u',
+            '/\bnelayan\b/u',
+            '/\bikan\b/u',
+            '/\bbudidaya\s+ikan\b/u',
+            '/\bhasil\s+tangkap\b/u',
+            '/\btangkapan\s+ikan\b/u',
+            '/\budang\b/u',
+            '/\bcumi\b/u',
+            '/\bkepiting\b/u',
+            '/\bkelautan\b/u',
+            '/\bhasil\s+laut\b/u',
+            '/\bmelaut\b/u',
+            '/\bpelabuhan\s+perikanan\b/u',
+            '/\btpi\b/u',
+        ],
+        'ekonomi' => [
+            '/\binflasi\b/u',
+            '/\bdeflasi\b/u',
+            '/\bekonomi\b/u',
+            '/\bpdrb\b/u',
+            '/\bihk\b/u',
+            '/\bharga\b/u',
+            '/\bpasar\b/u',
+            '/\bumkm\b/u',
+            '/\bperdagangan\b/u',
+            '/\binvestasi\b/u',
+            '/\bekspor\b/u',
+            '/\bimpor\b/u',
+            '/\bsembako\b/u',
+            '/\bdaya\s+beli\b/u',
+            '/\bkoperasi\b/u',
+            '/\bpariwisata\b/u',
+            '/\bhotel\b/u',
+            '/\btpk\b/u',
+            '/\btpid\b/u',
+        ],
+        'lingkungan' => [
+            '/\blingkungan\b/u',
+            '/\bhutan\b/u',
+            '/\bmangrove\b/u',
+            '/\bkonservasi\b/u',
+            '/\bsampah\b/u',
+            '/\breklamasi\b/u',
+            '/\bbanjir\b/u',
+            '/\bkarhutla\b/u',
+            '/\bcuaca\b/u',
+            '/\bbmkg\b/u',
+            '/\biklim\b/u',
+            '/\bpenghijauan\b/u',
+        ],
+        'pemerintahan' => [
+            '/\bpemkab\b/u',
+            '/\bbupati\b/u',
+            '/\bwakil\s+bupati\b/u',
+            '/\bsekda\b/u',
+            '/\bdprd\b/u',
+            '/\bapbd\b/u',
+            '/\bopd\b/u',
+            '/\bpemda\b/u',
+            '/\bkpu\b/u',
+            '/\bbawaslu\b/u',
+            '/\bbps\b/u',
+            '/\bkejari\b/u',
+            '/\bkejaksaan\b/u',
+            '/\bkantah\b/u',
+            '/\bkemenag\b/u',
+        ],
+    ];
+
     public function classifyCategory(string $text): string
     {
         $lower = Str::lower($text);
+        // Bersihkan frasa lokasi "belo laut" agar tidak bias ke sektor kelautan
+        $cleaned = str_replace('belo laut', '', $lower);
 
-        return match (true) {
-            str_contains($lower, 'timah') || str_contains($lower, 'tambang') => 'pertambangan',
-            str_contains($lower, 'sawit') || str_contains($lower, 'lada') || str_contains($lower, 'tani') || str_contains($lower, 'kebun') => 'pertanian',
-            str_contains($lower, 'nelayan') || str_contains($lower, 'ikan') || str_contains($lower, 'laut') => 'perikanan',
-            str_contains($lower, 'inflasi') || str_contains($lower, 'ekonomi') || str_contains($lower, 'harga') || str_contains($lower, 'pasar') || str_contains($lower, 'umkm') => 'ekonomi',
-            str_contains($lower, 'hutan') || str_contains($lower, 'mangrove') || str_contains($lower, 'lingkungan') => 'lingkungan',
-            str_contains($lower, 'pemkab') || str_contains($lower, 'bupati') || str_contains($lower, 'dprd') || str_contains($lower, 'apbd') => 'pemerintahan',
-            default => 'umum',
-        };
+        $bestCategory = 'umum';
+        $bestScore = 0;
+
+        foreach (self::CATEGORY_PATTERNS as $slug => $patterns) {
+            $score = 0;
+            foreach ($patterns as $pattern) {
+                if (preg_match($pattern, $cleaned) === 1) {
+                    $score++;
+                }
+            }
+
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $bestCategory = $slug;
+            }
+        }
+
+        return $bestCategory;
     }
 }
