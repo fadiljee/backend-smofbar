@@ -22,6 +22,7 @@ use App\Models\SektoralAgenda;
 use App\Models\SektoralModule;
 use App\Models\Slide;
 use App\Models\Team;
+use App\Models\TeamCard;
 use App\Models\ZiEvidence;
 use App\Models\ZiPillar;
 use App\Observers\ActivityLogObserver;
@@ -57,6 +58,7 @@ class AppServiceProvider extends ServiceProvider
 
         foreach ([
             Link::class,
+            TeamCard::class,
             News::class,
             NewsArchive::class,
             NewsSource::class,

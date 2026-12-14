@@ -24,6 +24,7 @@ use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\ProductionController;
 use App\Http\Controllers\Api\SektoralController;
 use App\Http\Controllers\Api\SlideController;
+use App\Http\Controllers\Api\TeamCardController;
 use App\Http\Controllers\Api\ZiController;
 use Illuminate\Support\Facades\Route;
 
@@ -59,6 +60,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::post('/evaluations', [EvaluationController::class, 'store']);
 
     // Konten per tim (tulis — dicek TeamContentPolicy di controller)
+    Route::apiResource('team-cards', TeamCardController::class)->except(['show']);
     Route::put('/links/sections/rename', [LinkController::class, 'renameSection']);
     Route::delete('/links/sections', [LinkController::class, 'destroySection']);
     Route::apiResource('links', LinkController::class)->except(['show']);

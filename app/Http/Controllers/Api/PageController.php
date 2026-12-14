@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\LinkResource;
 use App\Models\Link;
 use App\Models\Page;
+use App\Models\TeamCard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
 
@@ -30,10 +31,24 @@ class PageController extends Controller
                 ->with('team')
                 ->firstOrFail();
 
+            $cards = $page->team
+                ? TeamCard::query()
+                    ->where('team_id', $page->team_id)
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
+                    ->get(['id', 'section', 'title', 'description', 'sort_order', 'is_active'])
+                : collect();
+
+            $inactiveSections = $cards
+                ->where('is_active', false)
+                ->pluck('section')
+                ->all();
+
             $links = $page->team
                 ? Link::query()
                     ->where('team_id', $page->team_id)
                     ->where('is_active', true)
+                    ->when(count($inactiveSections) > 0, fn ($q) => $q->whereNotIn('section', $inactiveSections))
                     ->orderBy('sort_order')
                     ->get()
                 : collect();
@@ -45,6 +60,7 @@ class PageController extends Controller
 
             return [
                 'page' => $page->only(['code', 'slug', 'title', 'subtitle']),
+                'cards' => $cards->where('is_active', true)->values()->all(),
                 'links' => $groupedLinks,
             ];
         });
