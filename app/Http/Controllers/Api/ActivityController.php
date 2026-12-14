@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
 class ActivityController extends Controller
@@ -202,8 +203,9 @@ class ActivityController extends Controller
             $data['target_user_id'] = null;
         }
 
+        $wasDone = $activity->status === 'done';
         if (isset($data['status'])) {
-            if ($data['status'] === 'done' && $activity->status !== 'done') {
+            if ($data['status'] === 'done' && ! $wasDone) {
                 $data['completed_at'] = now();
                 $data['completed_by'] = $user->id;
             } elseif ($data['status'] !== 'done') {
@@ -213,14 +215,28 @@ class ActivityController extends Controller
         }
 
         $activity->update($data);
-        ActivityLogger::log('activity.update', $activity);
-
         $activity->load([
             'creator.employee:id,name,position',
             'targetTeam:id,code,name',
             'targetUser.employee:id,name,nip,position',
             'completedBy.employee:id,name',
         ]);
+
+        if (! $wasDone && $activity->status === 'done') {
+            $user->loadMissing('employee:id,name,nip');
+            ActivityLogger::log('activity.complete', $activity, [
+                'tugas' => $activity->title,
+                'diselesaikan_oleh' => $user->employee?->name ?? $user->email,
+                'nip' => $user->employee?->nip,
+                'tim_tujuan' => $activity->targetTeam?->name ?? ($activity->target_type === 'all' ? 'Seluruh Pegawai' : null),
+                'catatan' => $activity->progress_note,
+            ], $user->id);
+            Cache::forget('admin:activity_logs:actions');
+        } else {
+            ActivityLogger::log('activity.update', $activity, [
+                'tugas' => $activity->title,
+            ], $user->id);
+        }
 
         return response()->json([
             'data' => $this->serialize($activity, $user, $user->teams()->pluck('teams.id')->all()),
@@ -256,14 +272,31 @@ class ActivityController extends Controller
         }
 
         $activity->update($updates);
-        ActivityLogger::log('activity.status', $activity, ['status' => $data['status']]);
-
         $activity->load([
             'creator.employee:id,name,position',
             'targetTeam:id,code,name',
             'targetUser.employee:id,name,nip,position',
             'completedBy.employee:id,name',
         ]);
+        $user->loadMissing('employee:id,name,nip');
+
+        if ($data['status'] === 'done') {
+            ActivityLogger::log('activity.complete', $activity, [
+                'tugas' => $activity->title,
+                'diselesaikan_oleh' => $user->employee?->name ?? $user->email,
+                'nip' => $user->employee?->nip,
+                'tim_tujuan' => $activity->targetTeam?->name ?? ($activity->target_type === 'all' ? 'Seluruh Pegawai' : null),
+                'catatan' => $activity->progress_note,
+            ], $user->id);
+        } else {
+            ActivityLogger::log('activity.status', $activity, [
+                'tugas' => $activity->title,
+                'status' => $data['status'],
+                'diperbarui_oleh' => $user->employee?->name ?? $user->email,
+                'catatan' => $activity->progress_note,
+            ], $user->id);
+        }
+        Cache::forget('admin:activity_logs:actions');
 
         return response()->json([
             'data' => $this->serialize($activity, $user, $userTeamIds),
