@@ -63,6 +63,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     // Aktivitas & Penugasan Monitoring Kepala BPS
     Route::get('/activities', [ActivityController::class, 'index']);
     Route::get('/activities/my-summary', [ActivityController::class, 'mySummary']);
+    Route::get('/activities/fastest', [ActivityController::class, 'fastestCompletions']);
     Route::get('/activities/assignees', [ActivityController::class, 'assignees']);
     Route::post('/activities', [ActivityController::class, 'store']);
     Route::put('/activities/{activity}', [ActivityController::class, 'update']);

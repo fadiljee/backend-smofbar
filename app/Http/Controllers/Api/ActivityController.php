@@ -94,6 +94,43 @@ class ActivityController extends Controller
         ]);
     }
 
+    public function fastestCompletions(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->is_head || $user->is_super_admin, 403);
+
+        $limit = max(1, min((int) $request->integer('limit', 10), 30));
+
+        $items = Activity::query()
+            ->with([
+                'completedBy.employee:id,name,nip,position',
+                'targetTeam:id,code,name',
+            ])
+            ->where('status', 'done')
+            ->whereNotNull('completed_at')
+            ->orderByRaw('TIMESTAMPDIFF(SECOND, created_at, completed_at) ASC')
+            ->orderByDesc('completed_at')
+            ->limit($limit)
+            ->get()
+            ->map(function (Activity $a) {
+                $seconds = max(0, (int) $a->created_at->diffInSeconds($a->completed_at, false));
+
+                return [
+                    'id' => $a->id,
+                    'title' => $a->title,
+                    'completed_by_name' => $a->completedBy?->employee?->name ?? $a->completedBy?->email ?? 'Pegawai',
+                    'completed_by_nip' => $a->completedBy?->employee?->nip,
+                    'target_team_name' => $a->targetTeam?->name,
+                    'duration_seconds' => $seconds,
+                    'created_at' => $a->created_at?->toISOString(),
+                    'completed_at' => $a->completed_at?->toISOString(),
+                ];
+            })
+            ->values();
+
+        return response()->json(['data' => $items]);
+    }
+
     public function assignees(Request $request): JsonResponse
     {
         $user = $request->user();
