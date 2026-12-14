@@ -59,6 +59,8 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::post('/evaluations', [EvaluationController::class, 'store']);
 
     // Konten per tim (tulis — dicek TeamContentPolicy di controller)
+    Route::put('/links/sections/rename', [LinkController::class, 'renameSection']);
+    Route::delete('/links/sections', [LinkController::class, 'destroySection']);
     Route::apiResource('links', LinkController::class)->except(['show']);
     Route::post('/news', [NewsController::class, 'store']);
     Route::put('/news/{news}', [NewsController::class, 'update']);

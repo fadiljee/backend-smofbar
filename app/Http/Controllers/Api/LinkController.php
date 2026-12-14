@@ -7,11 +7,14 @@ use App\Http\Requests\StoreLinkRequest;
 use App\Http\Requests\UpdateLinkRequest;
 use App\Http\Resources\LinkResource;
 use App\Models\Link;
+use App\Models\Page;
 use App\Models\Team;
 use App\Support\ActivityLogger;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 
 class LinkController extends Controller
 {
@@ -88,5 +91,71 @@ class LinkController extends Controller
         $link->delete();
 
         return response()->noContent();
+    }
+
+    public function renameSection(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'team_id' => ['required', 'integer', 'exists:teams,id'],
+            'old_section' => ['required', 'string', 'max:60', 'not_in:home_matriks'],
+            'new_section' => ['required', 'string', 'max:60', 'alpha_dash', 'not_in:home_matriks'],
+        ]);
+
+        $team = Team::findOrFail($data['team_id']);
+        $probe = new Link(['team_id' => $team->id]);
+        $probe->setRelation('team', $team);
+        $this->authorize('update', $probe);
+
+        $updated = Link::query()
+            ->where('team_id', $team->id)
+            ->where('section', $data['old_section'])
+            ->update(['section' => $data['new_section']]);
+
+        $this->flushTeamPageCache($team->id);
+        ActivityLogger::log('link.section.rename', $team, [
+            'team_id' => $team->id,
+            'old_section' => $data['old_section'],
+            'new_section' => $data['new_section'],
+            'affected' => $updated,
+        ]);
+
+        return response()->json([
+            'section' => $data['new_section'],
+            'affected' => $updated,
+        ]);
+    }
+
+    public function destroySection(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'team_id' => ['required', 'integer', 'exists:teams,id'],
+            'section' => ['required', 'string', 'max:60', 'not_in:home_matriks'],
+        ]);
+
+        $team = Team::findOrFail($data['team_id']);
+        $probe = new Link(['team_id' => $team->id]);
+        $probe->setRelation('team', $team);
+        $this->authorize('delete', $probe);
+
+        $deleted = Link::query()
+            ->where('team_id', $team->id)
+            ->where('section', $data['section'])
+            ->delete();
+
+        $this->flushTeamPageCache($team->id);
+        ActivityLogger::log('link.section.delete', $team, [
+            'team_id' => $team->id,
+            'section' => $data['section'],
+            'deleted' => $deleted,
+        ]);
+
+        return response()->json(['deleted' => $deleted]);
+    }
+
+    private function flushTeamPageCache(int $teamId): void
+    {
+        Page::where('team_id', $teamId)
+            ->pluck('slug')
+            ->each(fn (string $slug) => Cache::forget("page:{$slug}"));
     }
 }
