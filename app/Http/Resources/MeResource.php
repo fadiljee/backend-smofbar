@@ -18,6 +18,7 @@ class MeResource extends JsonResource
             'email' => $this->email,
             'is_active' => (bool) $this->is_active,
             'is_super_admin' => $this->is_super_admin,
+            'is_head' => (bool) $this->is_head,
             'must_change_password' => $this->must_change_password,
             'can_access_admin' => $this->canManageAnything(),
             'teams' => $this->whenLoaded('teams', fn () => $this->teams->map(fn ($t) => [

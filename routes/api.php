@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Admin\NewsSyncController;
 use App\Http\Controllers\Api\Admin\PageController as AdminPageController;
 use App\Http\Controllers\Api\Admin\TeamController;
 use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
+use App\Http\Controllers\Api\ActivityController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\EvaluationController;
@@ -58,6 +59,18 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/hr/awards', [HrController::class, 'awardsIndex']);
     Route::get('/evaluations/periods', [EvaluationController::class, 'periods']);
     Route::post('/evaluations', [EvaluationController::class, 'store']);
+
+    // Aktivitas & Penugasan Monitoring Kepala BPS
+    Route::get('/activities', [ActivityController::class, 'index']);
+    Route::get('/activities/my-summary', [ActivityController::class, 'mySummary']);
+    Route::get('/activities/assignees', [ActivityController::class, 'assignees']);
+    Route::post('/activities', [ActivityController::class, 'store']);
+    Route::put('/activities/{activity}', [ActivityController::class, 'update']);
+    Route::patch('/activities/{activity}/status', [ActivityController::class, 'updateStatus']);
+    Route::delete('/activities/{activity}', [ActivityController::class, 'destroy']);
+
+    // Monitoring Log Aktivitas (Super Admin & Kepala BPS)
+    Route::get('/activity-logs', [ActivityLogController::class, 'index']);
 
     // Konten per tim (tulis — dicek TeamContentPolicy di controller)
     Route::apiResource('team-cards', TeamCardController::class)->except(['show']);

@@ -103,7 +103,9 @@ class EvaluationController extends Controller
     public function responses(Request $request): JsonResponse
     {
         abort_unless(
-            $request->user()->is_super_admin || $request->user()->isAdminOfTeam('evaluasi'),
+            $request->user()->is_super_admin
+            || $request->user()->is_head
+            || $request->user()->isAdminOfTeam('evaluasi'),
             403
         );
 

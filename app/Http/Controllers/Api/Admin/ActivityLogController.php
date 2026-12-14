@@ -12,6 +12,8 @@ class ActivityLogController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        abort_unless($request->user()->is_super_admin || $request->user()->is_head, 403);
+
         $perPage = max(1, min((int) $request->integer('per_page', 20), 100));
         $search = trim((string) $request->query('q', ''));
         $action = trim((string) $request->query('action', ''));

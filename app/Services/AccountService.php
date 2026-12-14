@@ -37,6 +37,7 @@ class AccountService
                 'email' => $data['email'] ?? null,
                 'password' => $plain,
                 'is_super_admin' => (bool) ($data['is_super_admin'] ?? false),
+                'is_head' => (bool) ($data['is_head'] ?? false),
                 'is_active' => true,
                 'must_change_password' => true,
             ]);
@@ -74,6 +75,10 @@ class AccountService
 
             if (array_key_exists('email', $data)) {
                 $user->update(['email' => $data['email']]);
+            }
+
+            if (array_key_exists('is_head', $data)) {
+                $user->forceFill(['is_head' => (bool) $data['is_head']])->save();
             }
 
             if (array_key_exists('teams', $data)) {

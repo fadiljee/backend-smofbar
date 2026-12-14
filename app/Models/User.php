@@ -31,6 +31,7 @@ class User extends Authenticatable
         return [
             'password' => 'hashed',
             'is_super_admin' => 'bool',
+            'is_head' => 'bool',
             'is_active' => 'bool',
             'must_change_password' => 'bool',
             'locked_until' => 'datetime',
@@ -88,6 +89,6 @@ class User extends Authenticatable
 
     public function canManageAnything(): bool
     {
-        return $this->is_super_admin || $this->adminTeamCodes()->isNotEmpty();
+        return $this->is_super_admin || $this->is_head || $this->adminTeamCodes()->isNotEmpty();
     }
 }
