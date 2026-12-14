@@ -102,6 +102,8 @@ class ActivityController extends Controller
         $teams = Team::query()->orderBy('id')->get(['id', 'code', 'name']);
         $users = User::query()
             ->where('is_active', true)
+            ->where('is_super_admin', false)
+            ->where('is_head', false)
             ->with('employee:id,name,nip,position')
             ->get(['id', 'employee_id', 'email'])
             ->map(fn (User $u) => [
@@ -316,30 +318,40 @@ class ActivityController extends Controller
 
     private function scopeAssignedToUser(Builder $query, User $user, array $userTeamIds): Builder
     {
-        return $query->where(function (Builder $sub) use ($user, $userTeamIds) {
-            $sub->where('target_type', 'all')
-                ->orWhere(function (Builder $q) use ($user) {
-                    $q->where('target_type', 'user')->where('target_user_id', $user->id);
-                });
+        $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
 
-            if (count($userTeamIds) > 0) {
-                $sub->orWhere(function (Builder $q) use ($userTeamIds) {
-                    $q->where('target_type', 'team')->whereIn('target_team_id', $userTeamIds);
-                });
+        return $query->where(function (Builder $sub) use ($user, $userTeamIds, $isExecutive) {
+            if (! $isExecutive) {
+                $sub->where('target_type', 'all')
+                    ->orWhere(function (Builder $q) use ($user) {
+                        $q->where('target_type', 'user')->where('target_user_id', $user->id);
+                    });
+
+                if (count($userTeamIds) > 0) {
+                    $sub->orWhere(function (Builder $q) use ($userTeamIds) {
+                        $q->where('target_type', 'team')->whereIn('target_team_id', $userTeamIds);
+                    });
+                }
+            } else {
+                // Super Admin & Kepala BPS tidak ikut terkena penugasan "Semua Tim/Pegawai"
+                $sub->where('target_type', 'user')->where('target_user_id', $user->id);
             }
         });
     }
 
     private function isAssignedToUser(Activity $activity, User $user, array $userTeamIds): bool
     {
+        $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
+
         if ($activity->target_type === 'all') {
-            return true;
+            return ! $isExecutive;
         }
         if ($activity->target_type === 'user') {
             return (int) $activity->target_user_id === (int) $user->id;
         }
         if ($activity->target_type === 'team') {
-            return in_array((int) $activity->target_team_id, array_map('intval', $userTeamIds), true);
+            return ! $isExecutive
+                && in_array((int) $activity->target_team_id, array_map('intval', $userTeamIds), true);
         }
 
         return false;
