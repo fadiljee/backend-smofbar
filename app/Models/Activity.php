@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Activity extends Model
 {
@@ -18,8 +19,10 @@ class Activity extends Model
         'status',
         'due_date',
         'progress_note',
+        'evidence_url',
         'completed_at',
         'completed_by',
+        'closed_manually',
     ];
 
     protected function casts(): array
@@ -27,6 +30,7 @@ class Activity extends Model
         return [
             'due_date' => 'date:Y-m-d',
             'completed_at' => 'datetime',
+            'closed_manually' => 'boolean',
         ];
     }
 
@@ -48,5 +52,10 @@ class Activity extends Model
     public function completedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'completed_by');
+    }
+
+    public function recipients(): HasMany
+    {
+        return $this->hasMany(ActivityRecipient::class);
     }
 }

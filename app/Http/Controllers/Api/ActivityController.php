@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Activity;
+use App\Models\ActivityRecipient;
 use App\Models\Team;
 use App\Models\User;
 use App\Support\ActivityLogger;
@@ -12,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class ActivityController extends Controller
@@ -20,6 +22,7 @@ class ActivityController extends Controller
     {
         $user = $request->user();
         $userTeamIds = $user->teams()->pluck('teams.id')->all();
+        $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
 
         $query = Activity::query()
             ->with([
@@ -27,11 +30,36 @@ class ActivityController extends Controller
                 'targetTeam:id,code,name',
                 'targetUser.employee:id,name,nip,position',
                 'completedBy.employee:id,name',
+                'recipients' => function ($q) use ($user, $userTeamIds, $isExecutive) {
+                    $q->with(['team:id,code,name', 'user.employee:id,name,nip', 'completedBy.employee:id,name']);
+                    $q->where(function (Builder $sub) use ($user, $userTeamIds, $isExecutive) {
+                        $sub->where(function (Builder $u) use ($user) {
+                            $u->where('recipient_type', 'user')->where('user_id', $user->id);
+                        });
+                        if (! $isExecutive && count($userTeamIds) > 0) {
+                            $sub->orWhere(function (Builder $t) use ($userTeamIds) {
+                                $t->where('recipient_type', 'team')->whereIn('team_id', $userTeamIds);
+                            });
+                        }
+                    });
+                },
+            ])
+            ->withCount([
+                'recipients as recipients_total',
+                'recipients as recipients_done' => fn (Builder $q) => $q->where('status', 'done'),
+                'recipients as recipients_in_progress' => fn (Builder $q) => $q->where('status', 'in_progress'),
+                'recipients as recipients_open' => fn (Builder $q) => $q->where('status', 'open'),
             ])
             ->when($request->filled('status'), fn ($q) => $q->where('status', (string) $request->string('status')))
             ->when($request->filled('priority'), fn ($q) => $q->where('priority', (string) $request->string('priority')))
             ->when($request->filled('target_type'), fn ($q) => $q->where('target_type', (string) $request->string('target_type')))
-            ->when($request->filled('team_id'), fn ($q) => $q->where('target_team_id', (int) $request->integer('team_id')))
+            ->when($request->filled('team_id'), function (Builder $q) use ($request) {
+                $teamId = (int) $request->integer('team_id');
+                $q->where(function (Builder $sub) use ($teamId) {
+                    $sub->where('target_team_id', $teamId)
+                        ->orWhereHas('recipients', fn (Builder $r) => $r->where('recipient_type', 'team')->where('team_id', $teamId));
+                });
+            })
             ->when($request->boolean('mine'), fn ($q) => $this->scopeAssignedToUser($q, $user, $userTeamIds))
             ->orderByRaw("CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END")
             ->orderByRaw("CASE priority WHEN 'mendesak' THEN 0 WHEN 'tinggi' THEN 1 ELSE 2 END")
@@ -42,17 +70,13 @@ class ActivityController extends Controller
             fn (Activity $a) => $this->serialize($a, $user, $userTeamIds)
         );
 
-        $myActiveCount = $this->scopeAssignedToUser(
-            Activity::query()->whereIn('status', ['open', 'in_progress']),
-            $user,
-            $userTeamIds
-        )->count();
+        $myActiveCount = $this->scopeMyActiveTasks(Activity::query(), $user, $userTeamIds)->count();
 
         return response()->json([
             'data' => $items,
             'meta' => [
                 'my_active_count' => $myActiveCount,
-                'can_manage' => (bool) ($user->is_head || $user->is_super_admin),
+                'can_manage' => $isExecutive,
             ],
         ]);
     }
@@ -62,10 +86,8 @@ class ActivityController extends Controller
         $user = $request->user();
         $userTeamIds = $user->teams()->pluck('teams.id')->all();
 
-        $activeQuery = $this->scopeAssignedToUser(
-            Activity::query()
-                ->with(['targetTeam:id,code,name', 'creator.employee:id,name'])
-                ->whereIn('status', ['open', 'in_progress']),
+        $activeQuery = $this->scopeMyActiveTasks(
+            Activity::query()->with(['targetTeam:id,code,name', 'creator.employee:id,name']),
             $user,
             $userTeamIds
         );
@@ -101,34 +123,68 @@ class ActivityController extends Controller
 
         $limit = max(1, min((int) $request->integer('limit', 10), 30));
 
-        $items = Activity::query()
+        $items = ActivityRecipient::query()
             ->with([
+                'activity:id,title,created_at,target_type',
                 'completedBy.employee:id,name,nip,position',
-                'targetTeam:id,code,name',
+                'user.employee:id,name,nip,position',
+                'team:id,code,name',
             ])
             ->where('status', 'done')
             ->whereNotNull('completed_at')
+            ->whereHas('activity')
             ->orderByRaw('TIMESTAMPDIFF(SECOND, created_at, completed_at) ASC')
             ->orderByDesc('completed_at')
             ->limit($limit)
             ->get()
-            ->map(function (Activity $a) {
-                $seconds = max(0, (int) $a->created_at->diffInSeconds($a->completed_at, false));
+            ->map(function (ActivityRecipient $r) {
+                $startAt = $r->activity?->created_at ?? $r->created_at;
+                $seconds = max(0, (int) $startAt->diffInSeconds($r->completed_at, false));
+                $completer = $r->completedBy ?? $r->user;
 
                 return [
-                    'id' => $a->id,
-                    'title' => $a->title,
-                    'completed_by_name' => $a->completedBy?->employee?->name ?? $a->completedBy?->email ?? 'Pegawai',
-                    'completed_by_nip' => $a->completedBy?->employee?->nip,
-                    'target_team_name' => $a->targetTeam?->name,
+                    'id' => $r->id,
+                    'activity_id' => $r->activity_id,
+                    'title' => $r->activity?->title ?? 'Penugasan',
+                    'completed_by_name' => $completer?->employee?->name ?? $completer?->email ?? 'Pegawai',
+                    'completed_by_nip' => $completer?->employee?->nip,
+                    'target_team_name' => $r->team?->name,
                     'duration_seconds' => $seconds,
-                    'created_at' => $a->created_at?->toISOString(),
-                    'completed_at' => $a->completed_at?->toISOString(),
+                    'created_at' => $startAt?->toISOString(),
+                    'completed_at' => $r->completed_at?->toISOString(),
                 ];
             })
             ->values();
 
         return response()->json(['data' => $items]);
+    }
+
+    public function recipients(Request $request, Activity $activity): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->is_head || $user->is_super_admin, 403);
+
+        $rows = $activity->recipients()
+            ->with([
+                'user.employee:id,name,nip,position',
+                'team:id,code,name',
+                'completedBy.employee:id,name,nip',
+            ])
+            ->orderByRaw("CASE status WHEN 'done' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END")
+            ->orderBy('completed_at')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (ActivityRecipient $r) => $this->serializeRecipient($r, $activity));
+
+        return response()->json([
+            'data' => $rows,
+            'meta' => [
+                'total' => $rows->count(),
+                'done' => $rows->where('status', 'done')->count(),
+                'in_progress' => $rows->where('status', 'in_progress')->count(),
+                'open' => $rows->where('status', 'open')->count(),
+            ],
+        ]);
     }
 
     public function assignees(Request $request): JsonResponse
@@ -166,47 +222,53 @@ class ActivityController extends Controller
         $data = $request->validate([
             'title' => ['required', 'string', 'max:200'],
             'description' => ['nullable', 'string', 'max:3000'],
-            'target_type' => ['required', Rule::in(['all', 'team', 'user'])],
-            'target_team_id' => ['required_if:target_type,team', 'nullable', 'integer', 'exists:teams,id'],
-            'target_user_id' => ['required_if:target_type,user', 'nullable', 'integer', 'exists:users,id'],
+            'target_type' => ['required', Rule::in(['all', 'all_teams', 'team', 'user'])],
+            'target_team_id' => ['nullable', 'integer', 'exists:teams,id'],
+            'target_team_ids' => ['nullable', 'array'],
+            'target_team_ids.*' => ['integer', 'exists:teams,id'],
+            'target_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'target_user_ids' => ['nullable', 'array'],
+            'target_user_ids.*' => ['integer', 'exists:users,id'],
             'priority' => ['sometimes', Rule::in(['normal', 'tinggi', 'mendesak'])],
             'due_date' => ['nullable', 'date'],
         ]);
 
-        if ($data['target_type'] !== 'team') {
-            $data['target_team_id'] = null;
+        [$teamIds, $userIds] = $this->resolveTargets($data);
+
+        if ($data['target_type'] === 'team' && count($teamIds) === 0) {
+            return response()->json(['message' => 'Pilih minimal satu tim kerja tujuan penugasan.'], 422);
         }
-        if ($data['target_type'] !== 'user') {
-            $data['target_user_id'] = null;
+        if ($data['target_type'] === 'user' && count($userIds) === 0) {
+            return response()->json(['message' => 'Pilih minimal satu pegawai tujuan penugasan.'], 422);
         }
 
-        $activity = Activity::create([
-            'title' => trim($data['title']),
-            'description' => isset($data['description']) && trim($data['description']) !== '' ? trim($data['description']) : null,
-            'created_by' => $user->id,
-            'target_type' => $data['target_type'],
-            'target_team_id' => $data['target_team_id'] ?? null,
-            'target_user_id' => $data['target_user_id'] ?? null,
-            'priority' => $data['priority'] ?? 'normal',
-            'status' => 'open',
-            'due_date' => $data['due_date'] ?? null,
-        ]);
+        $activity = DB::transaction(function () use ($user, $data, $teamIds, $userIds) {
+            $activity = Activity::create([
+                'title' => trim($data['title']),
+                'description' => isset($data['description']) && trim($data['description']) !== '' ? trim($data['description']) : null,
+                'created_by' => $user->id,
+                'target_type' => $data['target_type'],
+                'target_team_id' => ($data['target_type'] === 'team' && count($teamIds) === 1) ? $teamIds[0] : null,
+                'target_user_id' => ($data['target_type'] === 'user' && count($userIds) === 1) ? $userIds[0] : null,
+                'priority' => $data['priority'] ?? 'normal',
+                'status' => 'open',
+                'due_date' => $data['due_date'] ?? null,
+                'closed_manually' => false,
+            ]);
+
+            $this->createRecipients($activity, $teamIds, $userIds);
+
+            return $activity;
+        });
 
         ActivityLogger::log('activity.create', $activity, [
+            'tugas' => $activity->title,
             'target_type' => $activity->target_type,
-            'target_team_id' => $activity->target_team_id,
-            'target_user_id' => $activity->target_user_id,
-        ]);
-
-        $activity->load([
-            'creator.employee:id,name,position',
-            'targetTeam:id,code,name',
-            'targetUser.employee:id,name,nip,position',
-            'completedBy.employee:id,name',
+            'recipients_count' => $activity->recipients()->count(),
         ]);
 
         return response()->json([
-            'data' => $this->serialize($activity, $user, $user->teams()->pluck('teams.id')->all()),
+            'data' => $this->loadAndSerialize($activity, $user),
         ], 201);
     }
 
@@ -218,67 +280,63 @@ class ActivityController extends Controller
         $data = $request->validate([
             'title' => ['sometimes', 'required', 'string', 'max:200'],
             'description' => ['nullable', 'string', 'max:3000'],
-            'target_type' => ['sometimes', Rule::in(['all', 'team', 'user'])],
+            'target_type' => ['sometimes', Rule::in(['all', 'all_teams', 'team', 'user'])],
             'target_team_id' => ['nullable', 'integer', 'exists:teams,id'],
+            'target_team_ids' => ['nullable', 'array'],
+            'target_team_ids.*' => ['integer', 'exists:teams,id'],
             'target_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'target_user_ids' => ['nullable', 'array'],
+            'target_user_ids.*' => ['integer', 'exists:users,id'],
             'priority' => ['sometimes', Rule::in(['normal', 'tinggi', 'mendesak'])],
-            'status' => ['sometimes', Rule::in(['open', 'in_progress', 'done'])],
             'due_date' => ['nullable', 'date'],
-            'progress_note' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        $targetType = $data['target_type'] ?? $activity->target_type;
-        if ($targetType === 'team' && empty($data['target_team_id'] ?? $activity->target_team_id)) {
-            return response()->json(['message' => 'Pilih tim kerja tujuan penugasan.'], 422);
-        }
-        if ($targetType === 'user' && empty($data['target_user_id'] ?? $activity->target_user_id)) {
-            return response()->json(['message' => 'Pilih pegawai tujuan penugasan.'], 422);
+        $hasProgress = $activity->recipients()->whereIn('status', ['in_progress', 'done'])->exists();
+        $targetChanged = isset($data['target_type']) && $data['target_type'] !== $activity->target_type;
+
+        if ($hasProgress && $targetChanged) {
+            return response()->json([
+                'message' => 'Tipe tujuan penugasan tidak dapat diubah karena sudah ada penerima yang memulai/menyelesaikan tugas.',
+            ], 422);
         }
 
-        if ($targetType !== 'team') {
-            $data['target_team_id'] = null;
-        }
-        if ($targetType !== 'user') {
-            $data['target_user_id'] = null;
-        }
+        DB::transaction(function () use ($activity, $data, $hasProgress) {
+            $updates = [
+                'title' => isset($data['title']) ? trim($data['title']) : $activity->title,
+                'description' => array_key_exists('description', $data)
+                    ? ($data['description'] !== null && trim($data['description']) !== '' ? trim($data['description']) : null)
+                    : $activity->description,
+                'priority' => $data['priority'] ?? $activity->priority,
+                'due_date' => array_key_exists('due_date', $data) ? $data['due_date'] : $activity->due_date,
+            ];
 
-        $wasDone = $activity->status === 'done';
-        if (isset($data['status'])) {
-            if ($data['status'] === 'done' && ! $wasDone) {
-                $data['completed_at'] = now();
-                $data['completed_by'] = $user->id;
-            } elseif ($data['status'] !== 'done') {
-                $data['completed_at'] = null;
-                $data['completed_by'] = null;
+            if (! $hasProgress && isset($data['target_type'])) {
+                [$teamIds, $userIds] = $this->resolveTargets($data);
+                if (
+                    ($data['target_type'] === 'team' && count($teamIds) > 0) ||
+                    ($data['target_type'] === 'user' && count($userIds) > 0) ||
+                    in_array($data['target_type'], ['all', 'all_teams'], true)
+                ) {
+                    $updates['target_type'] = $data['target_type'];
+                    $updates['target_team_id'] = ($data['target_type'] === 'team' && count($teamIds) === 1) ? $teamIds[0] : null;
+                    $updates['target_user_id'] = ($data['target_type'] === 'user' && count($userIds) === 1) ? $userIds[0] : null;
+                    $activity->update($updates);
+                    $activity->recipients()->delete();
+                    $this->createRecipients($activity, $teamIds, $userIds);
+
+                    return;
+                }
             }
-        }
 
-        $activity->update($data);
-        $activity->load([
-            'creator.employee:id,name,position',
-            'targetTeam:id,code,name',
-            'targetUser.employee:id,name,nip,position',
-            'completedBy.employee:id,name',
-        ]);
+            $activity->update($updates);
+        });
 
-        if (! $wasDone && $activity->status === 'done') {
-            $user->loadMissing('employee:id,name,nip');
-            ActivityLogger::log('activity.complete', $activity, [
-                'tugas' => $activity->title,
-                'diselesaikan_oleh' => $user->employee?->name ?? $user->email,
-                'nip' => $user->employee?->nip,
-                'tim_tujuan' => $activity->targetTeam?->name ?? ($activity->target_type === 'all' ? 'Seluruh Pegawai' : null),
-                'catatan' => $activity->progress_note,
-            ], $user->id);
-            Cache::forget('admin:activity_logs:actions');
-        } else {
-            ActivityLogger::log('activity.update', $activity, [
-                'tugas' => $activity->title,
-            ], $user->id);
-        }
+        ActivityLogger::log('activity.update', $activity, [
+            'tugas' => $activity->title,
+        ], $user->id);
 
         return response()->json([
-            'data' => $this->serialize($activity, $user, $user->teams()->pluck('teams.id')->all()),
+            'data' => $this->loadAndSerialize($activity, $user),
         ]);
     }
 
@@ -286,59 +344,141 @@ class ActivityController extends Controller
     {
         $user = $request->user();
         $userTeamIds = $user->teams()->pluck('teams.id')->all();
-
-        $isAssigned = $this->isAssignedToUser($activity, $user, $userTeamIds);
-        abort_unless($user->is_head || $user->is_super_admin || $isAssigned, 403);
+        $isExecutive = (bool) ($user->is_head || $user->is_super_admin);
 
         $data = $request->validate([
             'status' => ['required', Rule::in(['open', 'in_progress', 'done'])],
             'progress_note' => ['nullable', 'string', 'max:2000'],
+            'evidence_url' => ['nullable', 'url', 'max:500'],
+            'recipient_id' => ['nullable', 'integer'],
         ]);
+
+        $recipient = $this->findTargetRecipient($activity, $user, $userTeamIds, $isExecutive, $data['recipient_id'] ?? null);
+
+        if (! $recipient) {
+            abort_unless($isExecutive, 403, 'Anda tidak termasuk penerima penugasan ini.');
+
+            // Fallback when executive updates a legacy activity with zero recipients
+            $activity->update([
+                'status' => $data['status'],
+                'progress_note' => array_key_exists('progress_note', $data) ? $this->cleanText($data['progress_note']) : $activity->progress_note,
+                'evidence_url' => array_key_exists('evidence_url', $data) ? $this->cleanText($data['evidence_url']) : $activity->evidence_url,
+                'completed_at' => $data['status'] === 'done' ? now() : null,
+                'completed_by' => $data['status'] === 'done' ? $user->id : null,
+            ]);
+
+            return response()->json(['data' => $this->loadAndSerialize($activity, $user)]);
+        }
 
         $updates = [
             'status' => $data['status'],
         ];
         if (array_key_exists('progress_note', $data)) {
-            $note = $data['progress_note'];
-            $updates['progress_note'] = ($note !== null && trim($note) !== '') ? trim($note) : null;
+            $updates['progress_note'] = $this->cleanText($data['progress_note']);
+        }
+        if (array_key_exists('evidence_url', $data)) {
+            $updates['evidence_url'] = $this->cleanText($data['evidence_url']);
         }
         if ($data['status'] === 'done') {
             $updates['completed_at'] = now();
             $updates['completed_by'] = $user->id;
+            $updates['revision_note'] = null;
         } else {
             $updates['completed_at'] = null;
             $updates['completed_by'] = null;
         }
 
-        $activity->update($updates);
-        $activity->load([
-            'creator.employee:id,name,position',
-            'targetTeam:id,code,name',
-            'targetUser.employee:id,name,nip,position',
-            'completedBy.employee:id,name',
-        ]);
+        $recipient->update($updates);
+        $this->syncParentStatus($activity, $user);
+
         $user->loadMissing('employee:id,name,nip');
+        $recipient->loadMissing('team:id,name');
 
         if ($data['status'] === 'done') {
             ActivityLogger::log('activity.complete', $activity, [
                 'tugas' => $activity->title,
                 'diselesaikan_oleh' => $user->employee?->name ?? $user->email,
                 'nip' => $user->employee?->nip,
-                'tim_tujuan' => $activity->targetTeam?->name ?? ($activity->target_type === 'all' ? 'Seluruh Pegawai' : null),
-                'catatan' => $activity->progress_note,
+                'tim_tujuan' => $recipient->team?->name ?? ($activity->target_type === 'all' ? 'Seluruh Pegawai' : null),
+                'catatan' => $recipient->progress_note,
+                'tautan_bukti' => $recipient->evidence_url,
             ], $user->id);
         } else {
             ActivityLogger::log('activity.status', $activity, [
                 'tugas' => $activity->title,
                 'status' => $data['status'],
                 'diperbarui_oleh' => $user->employee?->name ?? $user->email,
-                'catatan' => $activity->progress_note,
+                'catatan' => $recipient->progress_note,
             ], $user->id);
         }
         Cache::forget('admin:activity_logs:actions');
 
         return response()->json([
-            'data' => $this->serialize($activity, $user, $userTeamIds),
+            'data' => $this->loadAndSerialize($activity, $user),
+        ]);
+    }
+
+    public function reviseRecipient(Request $request, Activity $activity, ActivityRecipient $recipient): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless((int) $recipient->activity_id === (int) $activity->id, 404);
+
+        $data = $request->validate([
+            'revision_note' => ['required', 'string', 'max:1000'],
+        ]);
+
+        $recipient->update([
+            'status' => 'in_progress',
+            'completed_at' => null,
+            'completed_by' => null,
+            'revision_note' => trim($data['revision_note']),
+        ]);
+
+        $activity->closed_manually = false;
+        $activity->save();
+        $this->syncParentStatus($activity, $user);
+
+        $recipient->loadMissing(['user.employee:id,name', 'team:id,name']);
+        ActivityLogger::log('activity.revise', $activity, [
+            'tugas' => $activity->title,
+            'penerima' => $recipient->recipient_type === 'team'
+                ? ('Tim ' . ($recipient->team?->name ?? '-'))
+                : ($recipient->user?->employee?->name ?? $recipient->user?->email ?? '-'),
+            'catatan_revisi' => $recipient->revision_note,
+        ], $user->id);
+        Cache::forget('admin:activity_logs:actions');
+
+        return response()->json([
+            'data' => $this->serializeRecipient($recipient->fresh(['user.employee:id,name,nip,position', 'team:id,code,name', 'completedBy.employee:id,name,nip']), $activity),
+            'activity' => $this->loadAndSerialize($activity, $user),
+        ]);
+    }
+
+    public function toggleClose(Request $request, Activity $activity): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->is_head || $user->is_super_admin, 403);
+
+        $closed = $request->boolean('closed', true);
+
+        if ($closed) {
+            $activity->update([
+                'closed_manually' => true,
+                'status' => 'done',
+                'completed_at' => now(),
+                'completed_by' => $user->id,
+            ]);
+            ActivityLogger::log('activity.close', $activity, ['tugas' => $activity->title], $user->id);
+        } else {
+            $activity->closed_manually = false;
+            $activity->save();
+            $this->syncParentStatus($activity, $user);
+            ActivityLogger::log('activity.reopen', $activity, ['tugas' => $activity->title], $user->id);
+        }
+
+        return response()->json([
+            'data' => $this->loadAndSerialize($activity, $user),
         ]);
     }
 
@@ -353,52 +493,288 @@ class ActivityController extends Controller
         return response()->noContent();
     }
 
-    private function scopeAssignedToUser(Builder $query, User $user, array $userTeamIds): Builder
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{0: array<int, int>, 1: array<int, int>}
+     */
+    private function resolveTargets(array $data): array
     {
-        $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
+        $teamIds = [];
+        if (! empty($data['target_team_ids']) && is_array($data['target_team_ids'])) {
+            $teamIds = array_values(array_unique(array_map('intval', $data['target_team_ids'])));
+        } elseif (! empty($data['target_team_id'])) {
+            $teamIds = [(int) $data['target_team_id']];
+        }
 
-        return $query->where(function (Builder $sub) use ($user, $userTeamIds, $isExecutive) {
-            if (! $isExecutive) {
-                $sub->where('target_type', 'all')
-                    ->orWhere(function (Builder $q) use ($user) {
-                        $q->where('target_type', 'user')->where('target_user_id', $user->id);
-                    });
+        $userIds = [];
+        if (! empty($data['target_user_ids']) && is_array($data['target_user_ids'])) {
+            $userIds = array_values(array_unique(array_map('intval', $data['target_user_ids'])));
+        } elseif (! empty($data['target_user_id'])) {
+            $userIds = [(int) $data['target_user_id']];
+        }
 
-                if (count($userTeamIds) > 0) {
-                    $sub->orWhere(function (Builder $q) use ($userTeamIds) {
-                        $q->where('target_type', 'team')->whereIn('target_team_id', $userTeamIds);
-                    });
-                }
-            } else {
-                // Super Admin & Kepala BPS tidak ikut terkena penugasan "Semua Tim/Pegawai"
-                $sub->where('target_type', 'user')->where('target_user_id', $user->id);
-            }
-        });
+        return [$teamIds, $userIds];
     }
 
-    private function isAssignedToUser(Activity $activity, User $user, array $userTeamIds): bool
+    /**
+     * @param  array<int, int>  $teamIds
+     * @param  array<int, int>  $userIds
+     */
+    private function createRecipients(Activity $activity, array $teamIds, array $userIds): void
     {
-        $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
+        $now = now();
+        $rows = [];
 
         if ($activity->target_type === 'all') {
-            return ! $isExecutive;
+            $activeUserIds = User::query()
+                ->where('is_active', true)
+                ->where('is_super_admin', false)
+                ->where('is_head', false)
+                ->pluck('id')
+                ->all();
+
+            foreach ($activeUserIds as $uid) {
+                $rows[] = [
+                    'activity_id' => $activity->id,
+                    'recipient_type' => 'user',
+                    'user_id' => $uid,
+                    'team_id' => null,
+                    'status' => 'open',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+        } elseif ($activity->target_type === 'all_teams') {
+            $allTeamIds = Team::query()->orderBy('id')->pluck('id')->all();
+            foreach ($allTeamIds as $tid) {
+                $rows[] = [
+                    'activity_id' => $activity->id,
+                    'recipient_type' => 'team',
+                    'user_id' => null,
+                    'team_id' => $tid,
+                    'status' => 'open',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+        } elseif ($activity->target_type === 'team') {
+            foreach ($teamIds as $tid) {
+                $rows[] = [
+                    'activity_id' => $activity->id,
+                    'recipient_type' => 'team',
+                    'user_id' => null,
+                    'team_id' => $tid,
+                    'status' => 'open',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+        } elseif ($activity->target_type === 'user') {
+            foreach ($userIds as $uid) {
+                $rows[] = [
+                    'activity_id' => $activity->id,
+                    'recipient_type' => 'user',
+                    'user_id' => $uid,
+                    'team_id' => null,
+                    'status' => 'open',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
         }
-        if ($activity->target_type === 'user') {
-            return (int) $activity->target_user_id === (int) $user->id;
+
+        foreach (array_chunk($rows, 200) as $chunk) {
+            ActivityRecipient::insert($chunk);
         }
-        if ($activity->target_type === 'team') {
+    }
+
+    /**
+     * @param  array<int, int>  $userTeamIds
+     */
+    private function findTargetRecipient(
+        Activity $activity,
+        User $user,
+        array $userTeamIds,
+        bool $isExecutive,
+        ?int $recipientId
+    ): ?ActivityRecipient {
+        if ($recipientId !== null) {
+            $row = $activity->recipients()->where('id', $recipientId)->first();
+            if (! $row) {
+                return null;
+            }
+            if ($isExecutive || $this->recipientBelongsToUser($row, $user, $userTeamIds, $isExecutive)) {
+                return $row;
+            }
+            abort(403, 'Anda tidak memiliki akses ke penerima penugasan ini.');
+        }
+
+        // Prefer direct user recipient
+        $direct = $activity->recipients()
+            ->where('recipient_type', 'user')
+            ->where('user_id', $user->id)
+            ->first();
+        if ($direct) {
+            return $direct;
+        }
+
+        if (! $isExecutive && count($userTeamIds) > 0) {
+            return $activity->recipients()
+                ->where('recipient_type', 'team')
+                ->whereIn('team_id', $userTeamIds)
+                ->orderByRaw("CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END")
+                ->first();
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<int, int>  $userTeamIds
+     */
+    private function recipientBelongsToUser(
+        ActivityRecipient $row,
+        User $user,
+        array $userTeamIds,
+        bool $isExecutive
+    ): bool {
+        if ($row->recipient_type === 'user') {
+            return (int) $row->user_id === (int) $user->id;
+        }
+        if ($row->recipient_type === 'team') {
             return ! $isExecutive
-                && in_array((int) $activity->target_team_id, array_map('intval', $userTeamIds), true);
+                && in_array((int) $row->team_id, array_map('intval', $userTeamIds), true);
         }
 
         return false;
     }
 
+    private function syncParentStatus(Activity $activity, User $actor): void
+    {
+        if ($activity->closed_manually) {
+            return;
+        }
+
+        $total = $activity->recipients()->count();
+        if ($total === 0) {
+            return;
+        }
+
+        $done = $activity->recipients()->where('status', 'done')->count();
+        $inProgress = $activity->recipients()->where('status', 'in_progress')->count();
+
+        if ($done >= $total) {
+            $activity->update([
+                'status' => 'done',
+                'completed_at' => now(),
+                'completed_by' => $actor->id,
+            ]);
+        } elseif ($done > 0 || $inProgress > 0) {
+            $activity->update([
+                'status' => 'in_progress',
+                'completed_at' => null,
+                'completed_by' => null,
+            ]);
+        } else {
+            $activity->update([
+                'status' => 'open',
+                'completed_at' => null,
+                'completed_by' => null,
+            ]);
+        }
+    }
+
     /**
+     * @param  array<int, int>  $userTeamIds
+     */
+    private function scopeAssignedToUser(Builder $query, User $user, array $userTeamIds): Builder
+    {
+        $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
+
+        return $query->whereHas('recipients', function (Builder $r) use ($user, $userTeamIds, $isExecutive) {
+            $r->where(function (Builder $sub) use ($user, $userTeamIds, $isExecutive) {
+                $sub->where(function (Builder $u) use ($user) {
+                    $u->where('recipient_type', 'user')->where('user_id', $user->id);
+                });
+                if (! $isExecutive && count($userTeamIds) > 0) {
+                    $sub->orWhere(function (Builder $t) use ($userTeamIds) {
+                        $t->where('recipient_type', 'team')->whereIn('team_id', $userTeamIds);
+                    });
+                }
+            });
+        });
+    }
+
+    /**
+     * Active tasks for the user's badge count (excludes tasks already completed by THIS user/team or closed manually).
+     *
+     * @param  array<int, int>  $userTeamIds
+     */
+    private function scopeMyActiveTasks(Builder $query, User $user, array $userTeamIds): Builder
+    {
+        $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
+
+        return $query
+            ->where('closed_manually', false)
+            ->whereHas('recipients', function (Builder $r) use ($user, $userTeamIds, $isExecutive) {
+                $r->whereIn('status', ['open', 'in_progress'])
+                    ->where(function (Builder $sub) use ($user, $userTeamIds, $isExecutive) {
+                        $sub->where(function (Builder $u) use ($user) {
+                            $u->where('recipient_type', 'user')->where('user_id', $user->id);
+                        });
+                        if (! $isExecutive && count($userTeamIds) > 0) {
+                            $sub->orWhere(function (Builder $t) use ($userTeamIds) {
+                                $t->where('recipient_type', 'team')->whereIn('team_id', $userTeamIds);
+                            });
+                        }
+                    });
+            });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function loadAndSerialize(Activity $activity, User $user): array
+    {
+        $userTeamIds = $user->teams()->pluck('teams.id')->all();
+        $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
+
+        $activity->load([
+            'creator.employee:id,name,position',
+            'targetTeam:id,code,name',
+            'targetUser.employee:id,name,nip,position',
+            'completedBy.employee:id,name',
+            'recipients' => function ($q) use ($user, $userTeamIds, $isExecutive) {
+                $q->with(['team:id,code,name', 'user.employee:id,name,nip', 'completedBy.employee:id,name']);
+                $q->where(function (Builder $sub) use ($user, $userTeamIds, $isExecutive) {
+                    $sub->where(function (Builder $u) use ($user) {
+                        $u->where('recipient_type', 'user')->where('user_id', $user->id);
+                    });
+                    if (! $isExecutive && count($userTeamIds) > 0) {
+                        $sub->orWhere(function (Builder $t) use ($userTeamIds) {
+                            $t->where('recipient_type', 'team')->whereIn('team_id', $userTeamIds);
+                        });
+                    }
+                });
+            },
+        ])->loadCount([
+            'recipients as recipients_total',
+            'recipients as recipients_done' => fn (Builder $q) => $q->where('status', 'done'),
+            'recipients as recipients_in_progress' => fn (Builder $q) => $q->where('status', 'in_progress'),
+            'recipients as recipients_open' => fn (Builder $q) => $q->where('status', 'open'),
+        ]);
+
+        return $this->serialize($activity, $user, $userTeamIds);
+    }
+
+    /**
+     * @param  array<int, int>  $userTeamIds
      * @return array<string, mixed>
      */
     private function serialize(Activity $a, User $user, array $userTeamIds): array
     {
+        $myRecipient = $a->relationLoaded('recipients') ? $a->recipients->first() : null;
+
         return [
             'id' => $a->id,
             'title' => $a->title,
@@ -419,15 +795,63 @@ class ActivityController extends Controller
             ] : null,
             'priority' => $a->priority,
             'status' => $a->status,
+            'closed_manually' => (bool) $a->closed_manually,
             'due_date' => $a->due_date?->format('Y-m-d'),
             'progress_note' => $a->progress_note,
+            'evidence_url' => $a->evidence_url,
             'completed_at' => $a->completed_at?->toISOString(),
             'completed_by_name' => $a->completedBy?->employee?->name,
             'creator_name' => $a->creator?->employee?->name ?? 'Kepala BPS',
             'creator_position' => $a->creator?->employee?->position,
-            'is_assigned_to_me' => $this->isAssignedToUser($a, $user, $userTeamIds),
+            'recipients_total' => (int) ($a->recipients_total ?? 0),
+            'recipients_done' => (int) ($a->recipients_done ?? 0),
+            'recipients_in_progress' => (int) ($a->recipients_in_progress ?? 0),
+            'recipients_open' => (int) ($a->recipients_open ?? 0),
+            'is_assigned_to_me' => $myRecipient !== null,
+            'my_recipient' => $myRecipient ? $this->serializeRecipient($myRecipient, $a) : null,
             'created_at' => $a->created_at?->toISOString(),
             'updated_at' => $a->updated_at?->toISOString(),
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeRecipient(ActivityRecipient $r, Activity $activity): array
+    {
+        $startAt = $activity->created_at ?? $r->created_at;
+        $durationSeconds = ($r->status === 'done' && $r->completed_at && $startAt)
+            ? max(0, (int) $startAt->diffInSeconds($r->completed_at, false))
+            : null;
+
+        return [
+            'id' => $r->id,
+            'recipient_type' => $r->recipient_type,
+            'user_id' => $r->user_id,
+            'team_id' => $r->team_id,
+            'label' => $r->recipient_type === 'team'
+                ? ('Tim ' . ($r->team?->name ?? '-'))
+                : ($r->user?->employee?->name ?? $r->user?->email ?? 'Pegawai'),
+            'nip' => $r->user?->employee?->nip,
+            'position' => $r->user?->employee?->position,
+            'team_name' => $r->team?->name,
+            'status' => $r->status,
+            'progress_note' => $r->progress_note,
+            'evidence_url' => $r->evidence_url,
+            'revision_note' => $r->revision_note,
+            'completed_by_name' => $r->completedBy?->employee?->name ?? $r->completedBy?->email,
+            'completed_at' => $r->completed_at?->toISOString(),
+            'duration_seconds' => $durationSeconds,
+        ];
+    }
+
+    private function cleanText(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $trimmed = trim($value);
+
+        return $trimmed !== '' ? $trimmed : null;
     }
 }

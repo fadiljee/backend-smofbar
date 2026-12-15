@@ -65,9 +65,12 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/activities/my-summary', [ActivityController::class, 'mySummary']);
     Route::get('/activities/fastest', [ActivityController::class, 'fastestCompletions']);
     Route::get('/activities/assignees', [ActivityController::class, 'assignees']);
+    Route::get('/activities/{activity}/recipients', [ActivityController::class, 'recipients']);
     Route::post('/activities', [ActivityController::class, 'store']);
     Route::put('/activities/{activity}', [ActivityController::class, 'update']);
     Route::patch('/activities/{activity}/status', [ActivityController::class, 'updateStatus']);
+    Route::post('/activities/{activity}/recipients/{recipient}/revise', [ActivityController::class, 'reviseRecipient']);
+    Route::post('/activities/{activity}/close', [ActivityController::class, 'toggleClose']);
     Route::delete('/activities/{activity}', [ActivityController::class, 'destroy']);
 
     // Monitoring Log Aktivitas (Super Admin & Kepala BPS)
