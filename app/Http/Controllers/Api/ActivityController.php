@@ -12,8 +12,11 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class ActivityController extends Controller
@@ -121,9 +124,14 @@ class ActivityController extends Controller
         $user = $request->user();
         abort_unless($user->is_head || $user->is_super_admin, 403);
 
-        $limit = max(1, min((int) $request->integer('limit', 10), 30));
+        $limit = max(1, min((int) $request->integer('limit', 30), 100));
+        $activityId = $request->filled('activity_id') ? (int) $request->integer('activity_id') : null;
+        $teamId = $request->filled('team_id') ? (int) $request->integer('team_id') : null;
+        $from = $request->filled('from') ? (string) $request->string('from') : null;
+        $to = $request->filled('to') ? (string) $request->string('to') : null;
+        $search = trim((string) $request->string('search', ''));
 
-        $items = ActivityRecipient::query()
+        $query = ActivityRecipient::query()
             ->with([
                 'activity:id,title,created_at,target_type',
                 'completedBy.employee:id,name,nip,position',
@@ -133,6 +141,27 @@ class ActivityController extends Controller
             ->where('status', 'done')
             ->whereNotNull('completed_at')
             ->whereHas('activity')
+            ->when($activityId, fn (Builder $q) => $q->where('activity_id', $activityId))
+            ->when($teamId, function (Builder $q) use ($teamId) {
+                $q->where(function (Builder $sub) use ($teamId) {
+                    $sub->where('team_id', $teamId)
+                        ->orWhereHas('user.teams', fn (Builder $t) => $t->where('teams.id', $teamId))
+                        ->orWhereHas('completedBy.teams', fn (Builder $t) => $t->where('teams.id', $teamId));
+                });
+            })
+            ->when($from, fn (Builder $q) => $q->whereDate('completed_at', '>=', $from))
+            ->when($to, fn (Builder $q) => $q->whereDate('completed_at', '<=', $to))
+            ->when($search !== '', function (Builder $q) use ($search) {
+                $like = '%' . $search . '%';
+                $q->where(function (Builder $sub) use ($like) {
+                    $sub->whereHas('activity', fn (Builder $a) => $a->where('title', 'like', $like))
+                        ->orWhereHas('completedBy.employee', fn (Builder $e) => $e->where('name', 'like', $like)->orWhere('nip', 'like', $like))
+                        ->orWhereHas('user.employee', fn (Builder $e) => $e->where('name', 'like', $like)->orWhere('nip', 'like', $like))
+                        ->orWhereHas('team', fn (Builder $t) => $t->where('name', 'like', $like));
+                });
+            });
+
+        $items = $query
             ->orderByRaw('TIMESTAMPDIFF(SECOND, created_at, completed_at) ASC')
             ->orderByDesc('completed_at')
             ->limit($limit)
@@ -146,9 +175,13 @@ class ActivityController extends Controller
                     'id' => $r->id,
                     'activity_id' => $r->activity_id,
                     'title' => $r->activity?->title ?? 'Penugasan',
+                    'recipient_type' => $r->recipient_type,
                     'completed_by_name' => $completer?->employee?->name ?? $completer?->email ?? 'Pegawai',
                     'completed_by_nip' => $completer?->employee?->nip,
                     'target_team_name' => $r->team?->name,
+                    'progress_note' => $r->progress_note,
+                    'evidence_url' => $r->evidence_url,
+                    'evidence_image_url' => $this->evidenceImageUrl($r->evidence_image_path),
                     'duration_seconds' => $seconds,
                     'created_at' => $startAt?->toISOString(),
                     'completed_at' => $r->completed_at?->toISOString(),
@@ -156,7 +189,22 @@ class ActivityController extends Controller
             })
             ->values();
 
-        return response()->json(['data' => $items]);
+        $activityOptions = Activity::query()
+            ->orderByDesc('id')
+            ->limit(50)
+            ->get(['id', 'title']);
+
+        $teamOptions = Team::query()
+            ->orderBy('id')
+            ->get(['id', 'code', 'name']);
+
+        return response()->json([
+            'data' => $items,
+            'filters' => [
+                'activities' => $activityOptions,
+                'teams' => $teamOptions,
+            ],
+        ]);
     }
 
     public function recipients(Request $request, Activity $activity): JsonResponse
@@ -350,26 +398,46 @@ class ActivityController extends Controller
             'status' => ['required', Rule::in(['open', 'in_progress', 'done'])],
             'progress_note' => ['nullable', 'string', 'max:2000'],
             'evidence_url' => ['nullable', 'url', 'max:500'],
+            'evidence_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'remove_evidence_image' => ['nullable', 'boolean'],
             'recipient_id' => ['nullable', 'integer'],
         ]);
 
-        $recipient = $this->findTargetRecipient($activity, $user, $userTeamIds, $isExecutive, $data['recipient_id'] ?? null);
+        $recipient = $this->findTargetRecipient($activity, $user, $userTeamIds, $isExecutive, isset($data['recipient_id']) ? (int) $data['recipient_id'] : null);
+
+        $uploadedPath = null;
+        if ($request->hasFile('evidence_image')) {
+            $uploadedPath = $this->storeOptimizedEvidenceImage($request->file('evidence_image'));
+        }
 
         if (! $recipient) {
             abort_unless($isExecutive, 403, 'Anda tidak termasuk penerima penugasan ini.');
 
-            // Fallback when executive updates a legacy activity with zero recipients
+            $oldPath = $activity->evidence_image_path;
+            $nextImagePath = $oldPath;
+            if ($uploadedPath !== null) {
+                $nextImagePath = $uploadedPath;
+            } elseif ($request->boolean('remove_evidence_image')) {
+                $nextImagePath = null;
+            }
+
             $activity->update([
                 'status' => $data['status'],
                 'progress_note' => array_key_exists('progress_note', $data) ? $this->cleanText($data['progress_note']) : $activity->progress_note,
                 'evidence_url' => array_key_exists('evidence_url', $data) ? $this->cleanText($data['evidence_url']) : $activity->evidence_url,
+                'evidence_image_path' => $nextImagePath,
                 'completed_at' => $data['status'] === 'done' ? now() : null,
                 'completed_by' => $data['status'] === 'done' ? $user->id : null,
             ]);
 
+            if ($oldPath && $oldPath !== $nextImagePath) {
+                $this->deleteEvidenceImage($oldPath);
+            }
+
             return response()->json(['data' => $this->loadAndSerialize($activity, $user)]);
         }
 
+        $oldPath = $recipient->evidence_image_path;
         $updates = [
             'status' => $data['status'],
         ];
@@ -378,6 +446,11 @@ class ActivityController extends Controller
         }
         if (array_key_exists('evidence_url', $data)) {
             $updates['evidence_url'] = $this->cleanText($data['evidence_url']);
+        }
+        if ($uploadedPath !== null) {
+            $updates['evidence_image_path'] = $uploadedPath;
+        } elseif ($request->boolean('remove_evidence_image')) {
+            $updates['evidence_image_path'] = null;
         }
         if ($data['status'] === 'done') {
             $updates['completed_at'] = now();
@@ -389,6 +462,10 @@ class ActivityController extends Controller
         }
 
         $recipient->update($updates);
+
+        if ($oldPath && array_key_exists('evidence_image_path', $updates) && $oldPath !== $updates['evidence_image_path']) {
+            $this->deleteEvidenceImage($oldPath);
+        }
         $this->syncParentStatus($activity, $user);
 
         $user->loadMissing('employee:id,name,nip');
@@ -487,8 +564,20 @@ class ActivityController extends Controller
         $user = $request->user();
         abort_unless($user->is_head || $user->is_super_admin, 403);
 
+        $pathsToDelete = $activity->recipients()
+            ->whereNotNull('evidence_image_path')
+            ->pluck('evidence_image_path')
+            ->all();
+        if ($activity->evidence_image_path) {
+            $pathsToDelete[] = $activity->evidence_image_path;
+        }
+
         ActivityLogger::log('activity.delete', $activity, ['title' => $activity->title]);
         $activity->delete();
+
+        foreach ($pathsToDelete as $p) {
+            $this->deleteEvidenceImage($p);
+        }
 
         return response()->noContent();
     }
@@ -799,6 +888,7 @@ class ActivityController extends Controller
             'due_date' => $a->due_date?->format('Y-m-d'),
             'progress_note' => $a->progress_note,
             'evidence_url' => $a->evidence_url,
+            'evidence_image_url' => $this->evidenceImageUrl($a->evidence_image_path),
             'completed_at' => $a->completed_at?->toISOString(),
             'completed_by_name' => $a->completedBy?->employee?->name,
             'creator_name' => $a->creator?->employee?->name ?? 'Kepala BPS',
@@ -838,6 +928,7 @@ class ActivityController extends Controller
             'status' => $r->status,
             'progress_note' => $r->progress_note,
             'evidence_url' => $r->evidence_url,
+            'evidence_image_url' => $this->evidenceImageUrl($r->evidence_image_path),
             'revision_note' => $r->revision_note,
             'completed_by_name' => $r->completedBy?->employee?->name ?? $r->completedBy?->email,
             'completed_at' => $r->completed_at?->toISOString(),
@@ -853,5 +944,73 @@ class ActivityController extends Controller
         $trimmed = trim($value);
 
         return $trimmed !== '' ? $trimmed : null;
+    }
+
+    private function evidenceImageUrl(?string $relativePath): ?string
+    {
+        if (! $relativePath) {
+            return null;
+        }
+
+        return url('/storage/' . ltrim($relativePath, '/'));
+    }
+
+    /**
+     * Resize (max 1280px) & re-encode uploaded evidence photo to WebP (q=78) or JPEG (q=80)
+     * so server disk & bandwidth stay lightweight.
+     */
+    private function storeOptimizedEvidenceImage(UploadedFile $file): string
+    {
+        $dir = 'activity-evidences';
+        $raw = @file_get_contents($file->getRealPath());
+
+        if ($raw !== false && function_exists('imagecreatefromstring')) {
+            $src = @imagecreatefromstring($raw);
+            if ($src !== false) {
+                $origW = imagesx($src);
+                $origH = imagesy($src);
+                $maxDim = 1280;
+
+                if ($origW > $maxDim || $origH > $maxDim) {
+                    $ratio = min($maxDim / $origW, $maxDim / $origH);
+                    $newW = max(1, (int) round($origW * $ratio));
+                    $newH = max(1, (int) round($origH * $ratio));
+                    $canvas = imagecreatetruecolor($newW, $newH);
+                    imagealphablending($canvas, false);
+                    imagesavealpha($canvas, true);
+                    imagecopyresampled($canvas, $src, 0, 0, 0, 0, $newW, $newH, $origW, $origH);
+                    imagedestroy($src);
+                    $src = $canvas;
+                }
+
+                $ext = function_exists('imagewebp') ? 'webp' : 'jpg';
+                $relativePath = $dir . '/' . Str::uuid()->toString() . '.' . $ext;
+                Storage::disk('public')->makeDirectory($dir);
+                $absPath = Storage::disk('public')->path($relativePath);
+
+                $saved = $ext === 'webp'
+                    ? @imagewebp($src, $absPath, 78)
+                    : @imagejpeg($src, $absPath, 80);
+
+                imagedestroy($src);
+
+                if ($saved && is_file($absPath)) {
+                    return $relativePath;
+                }
+            }
+        }
+
+        return $file->store($dir, 'public');
+    }
+
+    private function deleteEvidenceImage(?string $relativePath): void
+    {
+        if (! $relativePath) {
+            return;
+        }
+        $clean = ltrim($relativePath, '/');
+        if (str_starts_with($clean, 'activity-evidences/')) {
+            Storage::disk('public')->delete($clean);
+        }
     }
 }

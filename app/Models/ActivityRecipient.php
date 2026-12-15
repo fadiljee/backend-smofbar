@@ -15,6 +15,7 @@ class ActivityRecipient extends Model
         'status',
         'progress_note',
         'evidence_url',
+        'evidence_image_path',
         'revision_note',
         'completed_by',
         'completed_at',

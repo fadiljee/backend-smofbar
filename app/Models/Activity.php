@@ -20,6 +20,7 @@ class Activity extends Model
         'due_date',
         'progress_note',
         'evidence_url',
+        'evidence_image_path',
         'completed_at',
         'completed_by',
         'closed_manually',

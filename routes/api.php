@@ -69,6 +69,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::post('/activities', [ActivityController::class, 'store']);
     Route::put('/activities/{activity}', [ActivityController::class, 'update']);
     Route::patch('/activities/{activity}/status', [ActivityController::class, 'updateStatus']);
+    Route::post('/activities/{activity}/status', [ActivityController::class, 'updateStatus']);
     Route::post('/activities/{activity}/recipients/{recipient}/revise', [ActivityController::class, 'reviseRecipient']);
     Route::post('/activities/{activity}/close', [ActivityController::class, 'toggleClose']);
     Route::delete('/activities/{activity}', [ActivityController::class, 'destroy']);
