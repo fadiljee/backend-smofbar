@@ -146,6 +146,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
         Route::post('/users', [AdminUserController::class, 'store']);
         Route::get('/users/{user}', [AdminUserController::class, 'show']);
         Route::put('/users/{user}', [AdminUserController::class, 'update']);
+        Route::delete('/users/{user}', [AdminUserController::class, 'destroy']);
         Route::post('/users/{user}/deactivate', [AdminUserController::class, 'deactivate']);
         Route::post('/users/{user}/activate', [AdminUserController::class, 'activate']);
         Route::post('/users/{user}/unlock', [AdminUserController::class, 'unlock']);

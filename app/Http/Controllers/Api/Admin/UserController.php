@@ -4,13 +4,17 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\MeResource;
+use App\Models\ActivityLog;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\AccountService;
+use App\Support\ActivityLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class UserController extends Controller
@@ -157,5 +161,65 @@ class UserController extends Controller
         $accounts->setSuperAdmin($user, (bool) $data['is_super_admin']);
 
         return new MeResource($user->fresh()->load('employee', 'teams'));
+    }
+
+    public function destroy(Request $request, User $user): JsonResponse|Response
+    {
+        $actor = $request->user();
+
+        if ($actor && $actor->id === $user->id) {
+            return response()->json([
+                'message' => 'Tidak dapat menghapus akun Anda sendiri.',
+            ], 422);
+        }
+
+        if ($user->is_super_admin && $user->is_active) {
+            $otherActiveSuperAdmins = User::query()
+                ->where('is_super_admin', true)
+                ->where('is_active', true)
+                ->where('id', '!=', $user->id)
+                ->count();
+
+            if ($otherActiveSuperAdmins === 0) {
+                return response()->json([
+                    'message' => 'Tidak dapat menghapus satu-satunya Super Admin yang aktif.',
+                ], 422);
+            }
+        }
+
+        $user->load('employee');
+        $deletedMeta = [
+            'deleted_user_id' => $user->id,
+            'nip' => $user->employee?->nip,
+            'name' => $user->employee?->name,
+            'email' => $user->email,
+        ];
+        $avatarPath = $user->avatar_path;
+        $employee = $user->employee;
+
+        DB::transaction(function () use ($user, $employee): void {
+            ActivityLog::query()->where('user_id', $user->id)->delete();
+            DB::table('sessions')->where('user_id', $user->id)->delete();
+            $user->tokens()->delete();
+            $user->teams()->detach();
+            $user->forceDelete();
+
+            if ($employee) {
+                $stillReferenced = User::withTrashed()
+                    ->where('employee_id', $employee->id)
+                    ->exists();
+                if (! $stillReferenced) {
+                    $employee->forceDelete();
+                }
+            }
+        });
+
+        if ($avatarPath && str_starts_with($avatarPath, 'avatars/')) {
+            Storage::disk('public')->delete($avatarPath);
+        }
+
+        ActivityLogger::log('user.deleted', null, $deletedMeta, $actor?->id);
+
+        return response()->noContent();
     }
 }
