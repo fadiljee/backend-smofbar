@@ -23,12 +23,23 @@ class AccountService
         $user = DB::transaction(function () use ($data, $plain): User {
             $employee = Employee::create([
                 'nip' => $data['nip'],
+                'nip_bps' => $data['nip_bps'] ?? null,
                 'name' => $data['name'],
                 'email' => $data['email'] ?? null,
+                'personal_email' => $data['personal_email'] ?? null,
                 'position' => $data['position'] ?? null,
+                'division' => $data['division'] ?? null,
                 'grade' => $data['grade'] ?? null,
+                'rank' => $data['rank'] ?? null,
                 'status' => $data['status'] ?? 'pns',
                 'phone' => $data['phone'] ?? null,
+                'bank_name' => $data['bank_name'] ?? null,
+                'bank_account_number' => $data['bank_account_number'] ?? null,
+                'official_vehicle' => $data['official_vehicle'] ?? null,
+                'vehicle_plate' => $data['vehicle_plate'] ?? null,
+                'npwp' => $data['npwp'] ?? null,
+                'nik' => $data['nik'] ?? null,
+                'tmt_bps_babar' => $data['tmt_bps_babar'] ?? null,
                 'is_active' => true,
             ]);
 
@@ -68,7 +79,11 @@ class AccountService
     public function updateAccount(User $user, array $data): User
     {
         DB::transaction(function () use ($user, $data): void {
-            $empFields = array_intersect_key($data, array_flip(['nip', 'name', 'email', 'position', 'grade', 'status', 'phone']));
+            $empFields = array_intersect_key($data, array_flip([
+                'nip', 'nip_bps', 'name', 'email', 'personal_email', 'position', 'division',
+                'grade', 'rank', 'status', 'phone', 'bank_name', 'bank_account_number',
+                'official_vehicle', 'vehicle_plate', 'npwp', 'nik', 'tmt_bps_babar',
+            ]));
             if ($empFields !== []) {
                 $user->employee?->update($empFields);
             }

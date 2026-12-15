@@ -24,7 +24,7 @@ class UserController extends Controller
         $perPage = max(1, min((int) $request->integer('per_page', 30), 100));
 
         $users = User::query()
-            ->with(['employee:id,nip,name,position,status', 'teams:id,code,name'])
+            ->with(['employee', 'teams:id,code,name'])
             ->when($request->filled('q'), function ($q) use ($request): void {
                 $search = (string) $request->string('q');
                 $q->where('email', 'like', "%{$search}%")
@@ -52,12 +52,23 @@ class UserController extends Controller
     {
         $data = $request->validate([
             'nip' => ['required', 'string', 'regex:/^[0-9A-Za-z\-]{5,30}$/', 'unique:employees,nip'],
+            'nip_bps' => ['nullable', 'string', 'max:30'],
             'name' => ['required', 'string', 'max:150'],
             'email' => ['nullable', 'email', 'max:150', 'unique:employees,email', 'unique:users,email'],
+            'personal_email' => ['nullable', 'email', 'max:150'],
             'position' => ['nullable', 'string', 'max:120'],
+            'division' => ['nullable', 'string', 'max:120'],
             'grade' => ['nullable', 'string', 'max:20'],
+            'rank' => ['nullable', 'string', 'max:80'],
             'status' => ['sometimes', Rule::in(['pns', 'pppk', 'ppnpn', 'tenaga_ahli'])],
             'phone' => ['nullable', 'string', 'max:20'],
+            'bank_name' => ['nullable', 'string', 'max:80'],
+            'bank_account_number' => ['nullable', 'string', 'max:50'],
+            'official_vehicle' => ['nullable', 'string', 'max:120'],
+            'vehicle_plate' => ['nullable', 'string', 'max:30'],
+            'npwp' => ['nullable', 'string', 'max:40'],
+            'nik' => ['nullable', 'string', 'max:30'],
+            'tmt_bps_babar' => ['nullable', 'date'],
             'is_super_admin' => ['sometimes', 'boolean'],
             'is_head' => ['sometimes', 'boolean'],
             'teams' => ['sometimes', 'array'],
@@ -68,6 +79,9 @@ class UserController extends Controller
 
         if (isset($data['email'])) {
             $data['email'] = strtolower($data['email']);
+        }
+        if (isset($data['personal_email'])) {
+            $data['personal_email'] = strtolower($data['personal_email']);
         }
 
         $created = $accounts->createAccount($data);
@@ -82,6 +96,7 @@ class UserController extends Controller
     {
         $data = $request->validate([
             'nip' => ['sometimes', 'string', 'regex:/^[0-9A-Za-z\-]{5,30}$/', Rule::unique('employees', 'nip')->ignore($user->employee_id)],
+            'nip_bps' => ['nullable', 'string', 'max:30'],
             'name' => ['sometimes', 'string', 'max:150'],
             'email' => [
                 'nullable',
@@ -90,10 +105,20 @@ class UserController extends Controller
                 Rule::unique('employees', 'email')->ignore($user->employee_id),
                 Rule::unique('users', 'email')->ignore($user->id),
             ],
+            'personal_email' => ['nullable', 'email', 'max:150'],
             'position' => ['nullable', 'string', 'max:120'],
+            'division' => ['nullable', 'string', 'max:120'],
             'grade' => ['nullable', 'string', 'max:20'],
+            'rank' => ['nullable', 'string', 'max:80'],
             'status' => ['sometimes', Rule::in(['pns', 'pppk', 'ppnpn', 'tenaga_ahli'])],
             'phone' => ['nullable', 'string', 'max:20'],
+            'bank_name' => ['nullable', 'string', 'max:80'],
+            'bank_account_number' => ['nullable', 'string', 'max:50'],
+            'official_vehicle' => ['nullable', 'string', 'max:120'],
+            'vehicle_plate' => ['nullable', 'string', 'max:30'],
+            'npwp' => ['nullable', 'string', 'max:40'],
+            'nik' => ['nullable', 'string', 'max:30'],
+            'tmt_bps_babar' => ['nullable', 'date'],
             'is_head' => ['sometimes', 'boolean'],
             'teams' => ['sometimes', 'array'],
             'teams.*.team_id' => ['required', 'integer', 'exists:teams,id'],
@@ -103,6 +128,9 @@ class UserController extends Controller
 
         if (isset($data['email'])) {
             $data['email'] = strtolower($data['email']);
+        }
+        if (isset($data['personal_email'])) {
+            $data['personal_email'] = strtolower($data['personal_email']);
         }
 
         return new MeResource($accounts->updateAccount($user, $data));

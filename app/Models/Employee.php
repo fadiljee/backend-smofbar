@@ -18,12 +18,23 @@ class Employee extends Model implements TeamOwned
 
     protected $fillable = [
         'nip',
+        'nip_bps',
         'name',
         'email',
+        'personal_email',
         'position',
+        'division',
         'grade',
+        'rank',
         'status',
         'phone',
+        'bank_name',
+        'bank_account_number',
+        'official_vehicle',
+        'vehicle_plate',
+        'npwp',
+        'nik',
+        'tmt_bps_babar',
         'is_active',
     ];
 
@@ -31,6 +42,7 @@ class Employee extends Model implements TeamOwned
     {
         return [
             'is_active' => 'bool',
+            'tmt_bps_babar' => 'date:Y-m-d',
         ];
     }
 

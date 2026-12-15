@@ -138,13 +138,46 @@ class AuthController extends Controller
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
+            'nip_bps' => ['nullable', 'string', 'max:30'],
+            'position' => ['nullable', 'string', 'max:120'],
+            'division' => ['nullable', 'string', 'max:120'],
+            'grade' => ['nullable', 'string', 'max:20'],
+            'rank' => ['nullable', 'string', 'max:80'],
+            'phone' => ['nullable', 'string', 'max:20'],
+            'personal_email' => ['nullable', 'email', 'max:150'],
+            'bank_name' => ['nullable', 'string', 'max:80'],
+            'bank_account_number' => ['nullable', 'string', 'max:50'],
+            'official_vehicle' => ['nullable', 'string', 'max:120'],
+            'vehicle_plate' => ['nullable', 'string', 'max:30'],
+            'npwp' => ['nullable', 'string', 'max:40'],
+            'nik' => ['nullable', 'string', 'max:30'],
+            'tmt_bps_babar' => ['nullable', 'date'],
             'avatar' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:3072'],
             'remove_avatar' => ['nullable', 'boolean'],
         ]);
 
         $cleanName = trim($data['name']);
         if ($user->employee) {
-            $user->employee->update(['name' => $cleanName]);
+            $empUpdate = ['name' => $cleanName];
+            $optionalFields = [
+                'nip_bps', 'position', 'division', 'grade', 'rank', 'phone',
+                'personal_email', 'bank_name', 'bank_account_number',
+                'official_vehicle', 'vehicle_plate', 'npwp', 'nik', 'tmt_bps_babar',
+            ];
+            foreach ($optionalFields as $field) {
+                if (array_key_exists($field, $data)) {
+                    $val = $data[$field];
+                    if (is_string($val)) {
+                        $val = trim($val);
+                        if ($field === 'personal_email' && $val !== '') {
+                            $val = strtolower($val);
+                        }
+                        $val = $val === '' ? null : $val;
+                    }
+                    $empUpdate[$field] = $val;
+                }
+            }
+            $user->employee->update($empUpdate);
         }
 
         $oldAvatar = $user->avatar_path;

@@ -7,6 +7,7 @@ use App\Models\ImportBatch;
 use App\Models\Team;
 use App\Models\User;
 use App\Support\ActivityLogger;
+use Carbon\Carbon;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
@@ -102,12 +103,23 @@ class EmployeeImporter
                     $emp = Employee::withTrashed()->updateOrCreate(
                         ['nip' => $row['nip']],
                         [
+                            'nip_bps' => $row['nip_bps'],
                             'name' => $row['nama'],
                             'email' => $row['email'],
+                            'personal_email' => $row['personal_email'],
                             'position' => $row['jabatan'],
+                            'division' => $row['division'],
                             'grade' => $row['golongan'],
+                            'rank' => $row['rank'],
                             'status' => $row['status'],
                             'phone' => $row['telepon'],
+                            'bank_name' => $row['bank_name'],
+                            'bank_account_number' => $row['bank_account_number'],
+                            'official_vehicle' => $row['official_vehicle'],
+                            'vehicle_plate' => $row['vehicle_plate'],
+                            'npwp' => $row['npwp'],
+                            'nik' => $row['nik'],
+                            'tmt_bps_babar' => $row['tmt_bps_babar'],
                             'is_active' => true,
                         ]
                     );
@@ -140,7 +152,9 @@ class EmployeeImporter
                         }
                     }
 
-                    $this->syncTeams($user, $row['tim'], $teams);
+                    if (count($row['tim']) > 0) {
+                        $this->syncTeams($user, $row['tim'], $teams);
+                    }
                 }
             });
         }
@@ -229,30 +243,117 @@ class EmployeeImporter
 
     private function rows(ImportBatch $batch): iterable
     {
-        $csv = Reader::createFromPath(Storage::path($batch->file_path), 'r');
+        $path = Storage::path($batch->file_path);
+        $firstLine = '';
+        $fh = fopen($path, 'r');
+        if ($fh !== false) {
+            $firstLine = (string) fgets($fh);
+            fclose($fh);
+        }
+
+        $delimiter = ',';
+        $semiCount = substr_count($firstLine, ';');
+        $commaCount = substr_count($firstLine, ',');
+        $tabCount = substr_count($firstLine, "\t");
+        if ($tabCount > $commaCount && $tabCount >= $semiCount) {
+            $delimiter = "\t";
+        } elseif ($semiCount > $commaCount) {
+            $delimiter = ';';
+        }
+
+        $csv = Reader::createFromPath($path, 'r');
+        $csv->setDelimiter($delimiter);
         $csv->setHeaderOffset(0);
 
         return $csv->getRecords();
+    }
+
+    private function pickField(array $normalized, array $keys): ?string
+    {
+        foreach ($keys as $k) {
+            if (isset($normalized[$k]) && $normalized[$k] !== '') {
+                return $normalized[$k];
+            }
+        }
+
+        return null;
+    }
+
+    private function parseDate(?string $raw): ?string
+    {
+        if (! $raw) {
+            return null;
+        }
+
+        try {
+            if (preg_match('/^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}$/', $raw)) {
+                $sep = str_contains($raw, '/') ? '/' : '-';
+                return Carbon::createFromFormat("d{$sep}m{$sep}Y", $raw)->format('Y-m-d');
+            }
+
+            return Carbon::parse($raw)->format('Y-m-d');
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function normalize(array $r): array
     {
         $normalized = [];
         foreach ($r as $key => $value) {
-            $normalized[strtolower(trim((string) $key))] = trim((string) $value);
+            $cleanKey = preg_replace('/^\xEF\xBB\xBF/', '', (string) $key);
+            $cleanKey = strtolower(trim(preg_replace('/\s+/', ' ', (string) $cleanKey)));
+            $val = trim((string) $value);
+            if ($cleanKey !== '' && (! isset($normalized[$cleanKey]) || $normalized[$cleanKey] === '')) {
+                $normalized[$cleanKey] = $val;
+            }
         }
 
+        $nipRaw = $this->pickField($normalized, ['nip']) ?? '';
+        $nipClean = preg_replace('/\s+/', '', ltrim($nipRaw, "'"));
+
+        $emailRaw = $this->pickField($normalized, ['email bps', 'email_bps', 'email']);
+        $gmailRaw = $this->pickField($normalized, ['gmail', 'email pribadi', 'personal_email']);
+
+        $grade = $this->pickField($normalized, ['golongan', 'grade', 'gol ruang', 'gol. ruang']);
+        $rank = $this->pickField($normalized, ['pangkat', 'rank']);
+        $rankGrade = $this->pickField($normalized, ['pangkat/gol ruang', 'pangkat/gol. ruang', 'pangkat / gol ruang']);
+        if ($rankGrade && (! $rank || ! $grade)) {
+            $parts = array_map('trim', explode('/', $rankGrade, 2));
+            if (! $rank && ($parts[0] ?? '') !== '') {
+                $rank = $parts[0];
+            }
+            if (! $grade && ($parts[1] ?? '') !== '') {
+                $grade = $parts[1];
+            }
+        }
+
+        $tmtRaw = $this->pickField($normalized, ['tmt bps babar', 'tmt_bps_babar', 'tmt']);
+        $timRaw = $this->pickField($normalized, ['tim', 'tim kerja']) ?? '';
+
         return [
-            'nip' => $normalized['nip'] ?? '',
-            'nama' => $normalized['nama'] ?? '',
-            'email' => ($normalized['email'] ?? '') !== '' ? strtolower($normalized['email']) : null,
-            'jabatan' => ($normalized['jabatan'] ?? '') !== '' ? $normalized['jabatan'] : null,
-            'golongan' => ($normalized['golongan'] ?? '') !== '' ? $normalized['golongan'] : null,
-            'status' => strtolower($normalized['status'] ?? 'pns') ?: 'pns',
-            'telepon' => ($normalized['telepon'] ?? '') !== '' ? $normalized['telepon'] : null,
+            'nip' => $nipClean,
+            'nip_bps' => ltrim((string) ($this->pickField($normalized, ['nip bps', 'nip_bps']) ?? ''), "'") ?: null,
+            'nama' => $this->pickField($normalized, ['nama', 'name']) ?? '',
+            'email' => $emailRaw ? strtolower($emailRaw) : null,
+            'personal_email' => $gmailRaw ? strtolower($gmailRaw) : null,
+            'jabatan' => $this->pickField($normalized, ['jabatan', 'position']),
+            'division' => $this->pickField($normalized, ['fungsi/subbag', 'fungsi / subbag', 'fungsi', 'subbag', 'division', 'unit kerja']),
+            'golongan' => $grade,
+            'rank' => $rank,
+            'status' => strtolower($this->pickField($normalized, ['status', 'status pegawai']) ?? 'pns') ?: 'pns',
+            'telepon' => ltrim((string) ($this->pickField($normalized, ['telepon', 'phone', 'no hp', 'no. hp']) ?? ''), "'") ?: null,
+            'bank_name' => $this->pickField($normalized, ['nama bank', 'bank', 'bank_name']),
+            'bank_account_number' => ltrim((string) ($this->pickField($normalized, ['nomor rekening', 'no rekening', 'no. rekening', 'bank_account_number']) ?? ''), "'") ?: null,
+            'official_vehicle' => $this->pickField($normalized, ['kendaraan dinas', 'official_vehicle']),
+            'vehicle_plate' => $this->pickField($normalized, ['nomor plat', 'no plat', 'no. plat', 'plat nomor', 'vehicle_plate']),
+            'npwp' => ltrim((string) ($this->pickField($normalized, ['npwp']) ?? ''), "'") ?: null,
+            'nik' => ltrim((string) ($this->pickField($normalized, ['nik']) ?? ''), "'") ?: null,
+            'tmt_bps_babar' => $this->parseDate($tmtRaw),
+            'tmt_raw' => $tmtRaw,
             'tim' => array_values(array_filter(array_map(
                 fn (string $code) => strtolower(trim($code)),
-                explode(';', $normalized['tim'] ?? '')
+                explode(';', $timRaw)
             ))),
         ];
     }
@@ -274,7 +375,10 @@ class EmployeeImporter
             $errors[] = 'Status tidak dikenal';
         }
         if ($row['email'] && ! filter_var($row['email'], FILTER_VALIDATE_EMAIL)) {
-            $errors[] = 'Email tidak valid';
+            $errors[] = 'Email BPS tidak valid';
+        }
+        if ($row['personal_email'] && ! filter_var($row['personal_email'], FILTER_VALIDATE_EMAIL)) {
+            $errors[] = 'Gmail tidak valid';
         }
         if ($row['email'] && isset($seenEmails[$row['email']])) {
             $errors[] = 'Email duplikat di file';
@@ -282,8 +386,8 @@ class EmployeeImporter
         if ($row['email'] && Employee::withTrashed()->where('email', $row['email'])->where('nip', '!=', $row['nip'])->exists()) {
             $errors[] = 'Email sudah dipakai pegawai lain';
         }
-        if (! $row['tim']) {
-            $errors[] = 'Tim kosong';
+        if ($row['tmt_raw'] && ! $row['tmt_bps_babar']) {
+            $errors[] = 'Format TMT BPS Babar tidak valid (gunakan YYYY-MM-DD atau DD/MM/YYYY)';
         }
         foreach ($row['tim'] as $code) {
             if (! $teams->has($code)) {
@@ -297,11 +401,22 @@ class EmployeeImporter
     private function differs(Employee $e, array $r): bool
     {
         return $e->name !== $r['nama']
+            || $e->nip_bps !== $r['nip_bps']
             || $e->email !== $r['email']
+            || $e->personal_email !== $r['personal_email']
             || $e->position !== $r['jabatan']
+            || $e->division !== $r['division']
             || $e->grade !== $r['golongan']
+            || $e->rank !== $r['rank']
             || $e->status !== $r['status']
             || $e->phone !== $r['telepon']
+            || $e->bank_name !== $r['bank_name']
+            || $e->bank_account_number !== $r['bank_account_number']
+            || $e->official_vehicle !== $r['official_vehicle']
+            || $e->vehicle_plate !== $r['vehicle_plate']
+            || $e->npwp !== $r['npwp']
+            || $e->nik !== $r['nik']
+            || $e->tmt_bps_babar?->format('Y-m-d') !== $r['tmt_bps_babar']
             || ! $e->is_active
             || $e->trashed();
     }

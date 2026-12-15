@@ -15,7 +15,7 @@ class EmployeeController extends Controller
         $perPage = max(1, min((int) $request->integer('per_page', 50), 100));
 
         $query = Employee::query()
-            ->select(['id', 'nip', 'name', 'email', 'position', 'status', 'phone'])
+            ->select(['id', 'nip', 'nip_bps', 'name', 'email', 'position', 'division', 'grade', 'rank', 'status', 'phone', 'tmt_bps_babar'])
             ->where('is_active', true)
             ->with(['user:id,employee_id', 'user.teams:id,code,name'])
             ->when($request->filled('team'), fn ($q) => $q->whereHas('user.teams', fn ($t) => $t->where('code', $request->string('team'))))

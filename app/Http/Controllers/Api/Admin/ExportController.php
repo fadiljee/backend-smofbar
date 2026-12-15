@@ -108,29 +108,63 @@ class ExportController extends Controller
 
         return $this->streamCsv(
             $filename,
-            ['ID', 'NIP', 'Nama', 'Email', 'Jabatan', 'Status Pegawai', 'Super Admin', 'Aktif', 'Tim Kerja', 'Login Terakhir', 'IP Terakhir'],
+            [
+                'Nama',
+                'Jabatan',
+                'Fungsi/Subbag',
+                'NIP',
+                'NIP BPS',
+                'Golongan',
+                'Pangkat',
+                'Pangkat/gol ruang',
+                'Nama Bank',
+                'Nomor Rekening',
+                'Kendaraan Dinas',
+                'Nomor Plat',
+                'NPWP',
+                'Email BPS',
+                'Gmail',
+                'NIK',
+                'TMT BPS Babar',
+                'Status Pegawai',
+                'Tim Kerja',
+                'Aktif',
+            ],
             function ($out): void {
                 $query = User::query()
-                    ->with(['employee:id,nip,name,position,status', 'teams:id,code,name'])
+                    ->with(['employee', 'teams:id,code,name'])
                     ->orderBy('id');
 
                 foreach ($query->lazy(200) as $user) {
+                    $emp = $user->employee;
                     $teamList = $user->teams
-                        ->map(fn ($t) => $t->code.'('.$t->pivot->role.')')
-                        ->implode('; ');
+                        ->map(fn ($t) => $t->code)
+                        ->implode(';');
+                    $rankGrade = $emp
+                        ? trim(collect([$emp->rank, $emp->grade])->filter(fn ($v) => $v !== null && trim((string) $v) !== '')->implode(' / '))
+                        : '';
 
                     fputcsv($out, [
-                        $user->id,
-                        $this->sanitizeCell($user->employee?->nip ?? ''),
-                        $this->sanitizeCell($user->employee?->name ?? ''),
-                        $this->sanitizeCell($user->email),
-                        $this->sanitizeCell($user->employee?->position ?? ''),
-                        $this->sanitizeCell($user->employee?->status ?? ''),
-                        $user->is_super_admin ? 'Ya' : 'Tidak',
-                        $user->is_active ? 'Aktif' : 'Nonaktif',
+                        $this->sanitizeCell($emp?->name ?? ''),
+                        $this->sanitizeCell($emp?->position ?? ''),
+                        $this->sanitizeCell($emp?->division ?? ''),
+                        $this->sanitizeCell($emp?->nip ?? ''),
+                        $this->sanitizeCell($emp?->nip_bps ?? ''),
+                        $this->sanitizeCell($emp?->grade ?? ''),
+                        $this->sanitizeCell($emp?->rank ?? ''),
+                        $this->sanitizeCell($rankGrade),
+                        $this->sanitizeCell($emp?->bank_name ?? ''),
+                        $this->sanitizeCell($emp?->bank_account_number ?? ''),
+                        $this->sanitizeCell($emp?->official_vehicle ?? ''),
+                        $this->sanitizeCell($emp?->vehicle_plate ?? ''),
+                        $this->sanitizeCell($emp?->npwp ?? ''),
+                        $this->sanitizeCell($user->email ?? $emp?->email ?? ''),
+                        $this->sanitizeCell($emp?->personal_email ?? ''),
+                        $this->sanitizeCell($emp?->nik ?? ''),
+                        $this->sanitizeCell($emp?->tmt_bps_babar?->format('Y-m-d') ?? ''),
+                        $this->sanitizeCell($emp?->status ?? 'pns'),
                         $this->sanitizeCell($teamList),
-                        $user->last_login_at?->toDateTimeString() ?? '',
-                        $this->sanitizeCell($user->last_login_ip ?? ''),
+                        $user->is_active ? 'Aktif' : 'Nonaktif',
                     ]);
                 }
             }
