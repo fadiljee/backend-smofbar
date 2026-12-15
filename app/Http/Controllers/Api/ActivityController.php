@@ -178,6 +178,9 @@ class ActivityController extends Controller
                     'recipient_type' => $r->recipient_type,
                     'completed_by_name' => $completer?->employee?->name ?? $completer?->email ?? 'Pegawai',
                     'completed_by_nip' => $completer?->employee?->nip,
+                    'completed_by_avatar_url' => $completer?->avatar_path
+                        ? url('/storage/' . ltrim($completer->avatar_path, '/'))
+                        : null,
                     'target_team_name' => $r->team?->name,
                     'progress_note' => $r->progress_note,
                     'evidence_url' => $r->evidence_url,
