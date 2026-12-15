@@ -15,12 +15,25 @@ class EmployeeController extends Controller
         $perPage = max(1, min((int) $request->integer('per_page', 50), 100));
 
         $query = Employee::query()
-            ->select(['id', 'nip', 'nip_bps', 'name', 'email', 'position', 'division', 'grade', 'rank', 'status', 'phone', 'tmt_bps_babar'])
+            ->select([
+                'id', 'nip', 'nip_bps', 'name', 'email', 'personal_email',
+                'position', 'division', 'grade', 'rank', 'status', 'phone',
+                'bank_name', 'bank_account_number', 'official_vehicle', 'vehicle_plate',
+                'npwp', 'nik', 'tmt_bps_babar',
+            ])
             ->where('is_active', true)
             ->with(['user:id,employee_id', 'user.teams:id,code,name'])
             ->when($request->filled('team'), fn ($q) => $q->whereHas('user.teams', fn ($t) => $t->where('code', $request->string('team'))))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
-            ->when($request->filled('q'), fn ($q) => $q->where('name', 'like', '%'.$request->string('q').'%'))
+            ->when($request->filled('q'), function ($q) use ($request): void {
+                $s = '%'.$request->string('q').'%';
+                $q->where(fn ($sub) => $sub
+                    ->where('name', 'like', $s)
+                    ->orWhere('nip', 'like', $s)
+                    ->orWhere('nip_bps', 'like', $s)
+                    ->orWhere('position', 'like', $s)
+                    ->orWhere('division', 'like', $s));
+            })
             ->orderBy('name');
 
         return EmployeeResource::collection($query->paginate($perPage));

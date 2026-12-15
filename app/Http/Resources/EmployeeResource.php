@@ -9,23 +9,32 @@ class EmployeeResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $viewer = $request->user();
-        $private = ($viewer?->is_super_admin || $viewer?->isAdminOfTeam('sdm')) ?? false;
+        $rankGrade = trim(collect([$this->rank, $this->grade])
+            ->filter(fn ($v) => $v !== null && trim((string) $v) !== '')
+            ->implode(' / '));
 
         return [
             'id' => $this->id,
             'name' => $this->name,
             'position' => $this->position,
             'division' => $this->division,
+            'nip' => $this->nip,
+            'nip_bps' => $this->nip_bps,
             'grade' => $this->grade,
             'rank' => $this->rank,
+            'rank_grade' => $rankGrade !== '' ? $rankGrade : null,
             'status' => $this->status,
+            'phone' => $this->phone,
+            'email' => $this->email,
+            'personal_email' => $this->personal_email,
+            'bank_name' => $this->bank_name,
+            'bank_account_number' => $this->bank_account_number,
+            'official_vehicle' => $this->official_vehicle,
+            'vehicle_plate' => $this->vehicle_plate,
+            'npwp' => $this->npwp,
+            'nik' => $this->nik,
+            'tmt_bps_babar' => $this->tmt_bps_babar?->format('Y-m-d'),
             'teams' => $this->whenLoaded('user', fn () => $this->user?->teams->pluck('name')->values() ?? []),
-            'nip' => $this->when($private, $this->nip),
-            'nip_bps' => $this->when($private, $this->nip_bps),
-            'email' => $this->when($private, $this->email),
-            'phone' => $this->when($private, $this->phone),
-            'tmt_bps_babar' => $this->when($private, $this->tmt_bps_babar?->format('Y-m-d')),
         ];
     }
 }
