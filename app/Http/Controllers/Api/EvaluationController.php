@@ -110,7 +110,7 @@ class EvaluationController extends Controller
         );
 
         $responses = EvaluationResponse::query()
-            ->with(['period:id,name,year', 'user.employee:id,name'])
+            ->with(['period:id,name,year', 'user:id,employee_id', 'user.employee:id,name'])
             ->when($request->filled('evaluation_period_id'), fn ($q) => $q->where('evaluation_period_id', (int) $request->integer('evaluation_period_id')))
             ->orderByDesc('id')
             ->paginate(30);

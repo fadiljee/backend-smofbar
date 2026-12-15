@@ -188,17 +188,19 @@ class NewsFetcher
             return false;
         }
 
-        if (filter_var($host, FILTER_VALIDATE_IP)) {
-            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        $hostClean = trim($host, '[]');
+        if (filter_var($hostClean, FILTER_VALIDATE_IP)) {
+            return filter_var($hostClean, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
         }
 
-        $resolved = gethostbynamel($host);
-        if ($resolved === false) {
-            return true; // biarkan HTTP client gagal wajar jika DNS sementara tak terjangkau
+        $records = @dns_get_record($hostClean, DNS_A | DNS_AAAA);
+        if (! is_array($records) || $records === []) {
+            return false;
         }
 
-        foreach ($resolved as $ip) {
-            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+        foreach ($records as $rec) {
+            $ip = $rec['ip'] ?? $rec['ipv6'] ?? null;
+            if (! is_string($ip) || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
                 return false;
             }
         }
@@ -257,6 +259,7 @@ class NewsFetcher
             }
 
             $response = Http::timeout(10)
+                ->withOptions(['allow_redirects' => false])
                 ->withUserAgent('SMOFBAR-NewsBot/1.0 (+BPS Bangka Barat)')
                 ->get($targetUrl);
 
@@ -277,6 +280,7 @@ class NewsFetcher
                 }
 
                 $retry = Http::timeout(10)
+                    ->withOptions(['allow_redirects' => false])
                     ->withUserAgent('SMOFBAR-NewsBot/1.0 (+BPS Bangka Barat)')
                     ->get($fallbackUrl);
 

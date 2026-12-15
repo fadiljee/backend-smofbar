@@ -400,7 +400,7 @@ class ActivityController extends Controller
         $data = $request->validate([
             'status' => ['required', Rule::in(['open', 'in_progress', 'done'])],
             'progress_note' => ['nullable', 'string', 'max:2000'],
-            'evidence_url' => ['nullable', 'url', 'max:500'],
+            'evidence_url' => ['nullable', 'url:http,https', 'max:500'],
             'evidence_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'remove_evidence_image' => ['nullable', 'boolean'],
             'recipient_id' => ['nullable', 'integer'],
@@ -408,13 +408,16 @@ class ActivityController extends Controller
 
         $recipient = $this->findTargetRecipient($activity, $user, $userTeamIds, $isExecutive, isset($data['recipient_id']) ? (int) $data['recipient_id'] : null);
 
+        if (! $recipient) {
+            abort_unless($isExecutive, 403, 'Anda tidak termasuk penerima penugasan ini.');
+        }
+
         $uploadedPath = null;
         if ($request->hasFile('evidence_image')) {
             $uploadedPath = $this->storeOptimizedEvidenceImage($request->file('evidence_image'));
         }
 
         if (! $recipient) {
-            abort_unless($isExecutive, 403, 'Anda tidak termasuk penerima penugasan ini.');
 
             $oldPath = $activity->evidence_image_path;
             $nextImagePath = $oldPath;
@@ -903,7 +906,7 @@ class ActivityController extends Controller
             'target_user' => $a->targetUser ? [
                 'id' => $a->targetUser->id,
                 'name' => $a->targetUser->employee?->name ?? $a->targetUser->email,
-                'nip' => $a->targetUser->employee?->nip,
+                'nip' => ($user->is_super_admin || $user->is_head || $user->isAdminOfTeam('sdm')) ? $a->targetUser->employee?->nip : null,
                 'position' => $a->targetUser->employee?->position,
             ] : null,
             'priority' => $a->priority,

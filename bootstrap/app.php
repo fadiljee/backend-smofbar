@@ -16,7 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $trustedProxiesEnv = env('TRUSTED_PROXIES', '*');
+        $trustedProxiesEnv = env('TRUSTED_PROXIES', '');
         $trustedProxies = $trustedProxiesEnv === '*'
             ? '*'
             : array_values(array_filter(array_map('trim', explode(',', (string) $trustedProxiesEnv))));

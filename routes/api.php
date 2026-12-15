@@ -41,7 +41,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/me', [AuthController::class, 'me'])->name('me');
     Route::post('/me/profile', [AuthController::class, 'updateProfile'])->name('me.profile');
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
-    Route::put('/password', [AuthController::class, 'changePassword'])->name('password.change');
+    Route::put('/password', [AuthController::class, 'changePassword'])->middleware('throttle:5,1')->name('password.change');
 
     // Konten portal (baca)
     Route::get('/pages', [PageController::class, 'index']);
@@ -87,7 +87,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::put('/news/{news}', [NewsController::class, 'update']);
     Route::delete('/news/{news}', [NewsController::class, 'destroy']);
     Route::get('/nerwilis/news-sync/logs', [NewsSyncController::class, 'index']);
-    Route::post('/nerwilis/news-sync/run', [NewsSyncController::class, 'runSync']);
+    Route::post('/nerwilis/news-sync/run', [NewsSyncController::class, 'runSync'])->middleware('throttle:5,1');
     Route::post('/nerwilis/news-sync/archive', [NewsSyncController::class, 'runArchive']);
     Route::get('/nerwilis/news-sources', [NewsSourceController::class, 'index']);
     Route::post('/nerwilis/news-sources', [NewsSourceController::class, 'store']);
@@ -170,8 +170,8 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
         Route::apiResource('macro-indicators', AdminMacroIndicatorController::class)->except(['show']);
         Route::get('/activity-logs', [ActivityLogController::class, 'index']);
 
-        Route::get('/exports/activity-logs', [ExportController::class, 'activityLogs']);
-        Route::get('/exports/users', [ExportController::class, 'users']);
-        Route::get('/exports/evaluations', [ExportController::class, 'evaluations']);
+        Route::get('/exports/activity-logs', [ExportController::class, 'activityLogs'])->middleware('throttle:10,1');
+        Route::get('/exports/users', [ExportController::class, 'users'])->middleware('throttle:10,1');
+        Route::get('/exports/evaluations', [ExportController::class, 'evaluations'])->middleware('throttle:10,1');
     });
 });

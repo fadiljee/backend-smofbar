@@ -111,10 +111,18 @@ class SlideController extends Controller
         if (! $imageUrl) {
             return;
         }
+        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+        $urlHost = parse_url($imageUrl, PHP_URL_HOST);
+        if ($urlHost && $appHost && strcasecmp($urlHost, $appHost) !== 0) {
+            return;
+        }
         $parsedPath = parse_url($imageUrl, PHP_URL_PATH);
         if (is_string($parsedPath) && str_starts_with($parsedPath, '/storage/slides/')) {
             $relative = ltrim(substr($parsedPath, strlen('/storage/')), '/');
-            Storage::disk('public')->delete($relative);
+            if ($relative === '' || str_contains($relative, '..')) {
+                return;
+            }
+            Storage::disk('public')->delete('slides/'.basename($relative));
         }
     }
 }

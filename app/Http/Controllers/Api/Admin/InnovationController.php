@@ -51,7 +51,7 @@ class InnovationController extends Controller
             'description' => ['required', 'string', 'max:2000'],
             'href' => ['required', 'url:http,https', 'max:1000'],
             'internal_page_id' => ['nullable', 'string', 'max:20'],
-            'logo' => ['sometimes', 'nullable', 'file', 'mimes:jpg,jpeg,png,webp,svg', 'max:2048'],
+            'logo' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'logo_src' => ['nullable', 'url:http,https', 'max:1000'],
             'icon_key' => ['sometimes', Rule::in(self::ICON_KEYS)],
             'is_flagship' => ['sometimes', 'boolean'],
@@ -95,7 +95,7 @@ class InnovationController extends Controller
             'description' => ['sometimes', 'string', 'max:2000'],
             'href' => ['sometimes', 'url:http,https', 'max:1000'],
             'internal_page_id' => ['nullable', 'string', 'max:20'],
-            'logo' => ['sometimes', 'nullable', 'file', 'mimes:jpg,jpeg,png,webp,svg', 'max:2048'],
+            'logo' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'logo_src' => ['nullable', 'url:http,https', 'max:1000'],
             'remove_logo' => ['sometimes', 'boolean'],
             'icon_key' => ['sometimes', Rule::in(self::ICON_KEYS)],
@@ -141,10 +141,18 @@ class InnovationController extends Controller
         if (! $logoUrl) {
             return;
         }
+        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+        $urlHost = parse_url($logoUrl, PHP_URL_HOST);
+        if ($urlHost && $appHost && strcasecmp($urlHost, $appHost) !== 0) {
+            return;
+        }
         $parsedPath = parse_url($logoUrl, PHP_URL_PATH);
         if (is_string($parsedPath) && str_starts_with($parsedPath, '/storage/innovations/')) {
             $relative = ltrim(substr($parsedPath, strlen('/storage/')), '/');
-            Storage::disk('public')->delete($relative);
+            if ($relative === '' || str_contains($relative, '..')) {
+                return;
+            }
+            Storage::disk('public')->delete('innovations/'.basename($relative));
         }
     }
 }
