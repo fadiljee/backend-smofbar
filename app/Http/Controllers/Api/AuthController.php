@@ -9,9 +9,12 @@ use App\Support\ActivityLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 
 class AuthController extends Controller
@@ -127,5 +130,94 @@ class AuthController extends Controller
         ActivityLogger::log('password.changed', $user);
 
         return response()->noContent();
+    }
+
+    public function updateProfile(Request $request): MeResource
+    {
+        $user = $request->user();
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'avatar' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:3072'],
+            'remove_avatar' => ['nullable', 'boolean'],
+        ]);
+
+        $cleanName = trim($data['name']);
+        if ($user->employee) {
+            $user->employee->update(['name' => $cleanName]);
+        }
+
+        $oldAvatar = $user->avatar_path;
+        $nextAvatar = $oldAvatar;
+
+        if ($request->hasFile('avatar')) {
+            $nextAvatar = $this->storeOptimizedAvatar($request->file('avatar'));
+        } elseif ($request->boolean('remove_avatar')) {
+            $nextAvatar = null;
+        }
+
+        if ($nextAvatar !== $oldAvatar) {
+            $user->forceFill(['avatar_path' => $nextAvatar])->save();
+            $this->deleteLocalAvatar($oldAvatar);
+        }
+
+        ActivityLogger::log('profile.updated', $user, [
+            'name' => $cleanName,
+            'avatar_updated' => $nextAvatar !== $oldAvatar,
+        ]);
+
+        return new MeResource($user->fresh()->load('employee', 'teams'));
+    }
+
+    private function storeOptimizedAvatar(UploadedFile $file): string
+    {
+        $dir = 'avatars';
+        $raw = @file_get_contents($file->getRealPath());
+
+        if ($raw !== false && function_exists('imagecreatefromstring')) {
+            $src = @imagecreatefromstring($raw);
+            if ($src !== false) {
+                $origW = imagesx($src);
+                $origH = imagesy($src);
+                $side = min($origW, $origH);
+                $srcX = (int) floor(($origW - $side) / 2);
+                $srcY = (int) floor(($origH - $side) / 2);
+                $targetSize = min($side, 512);
+
+                $canvas = imagecreatetruecolor($targetSize, $targetSize);
+                imagealphablending($canvas, false);
+                imagesavealpha($canvas, true);
+                imagecopyresampled($canvas, $src, 0, 0, $srcX, $srcY, $targetSize, $targetSize, $side, $side);
+                imagedestroy($src);
+
+                $ext = function_exists('imagewebp') ? 'webp' : 'jpg';
+                $relativePath = $dir . '/' . Str::uuid()->toString() . '.' . $ext;
+                Storage::disk('public')->makeDirectory($dir);
+                $absPath = Storage::disk('public')->path($relativePath);
+
+                $saved = $ext === 'webp'
+                    ? @imagewebp($canvas, $absPath, 80)
+                    : @imagejpeg($canvas, $absPath, 82);
+
+                imagedestroy($canvas);
+
+                if ($saved && is_file($absPath)) {
+                    return $relativePath;
+                }
+            }
+        }
+
+        return $file->store($dir, 'public');
+    }
+
+    private function deleteLocalAvatar(?string $relativePath): void
+    {
+        if (! $relativePath) {
+            return;
+        }
+        $clean = ltrim($relativePath, '/');
+        if (str_starts_with($clean, 'avatars/')) {
+            Storage::disk('public')->delete($clean);
+        }
     }
 }

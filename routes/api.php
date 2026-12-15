@@ -39,6 +39,7 @@ Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middl
 // Wajib login
 Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/me', [AuthController::class, 'me'])->name('me');
+    Route::post('/me/profile', [AuthController::class, 'updateProfile'])->name('me.profile');
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::put('/password', [AuthController::class, 'changePassword'])->name('password.change');
 

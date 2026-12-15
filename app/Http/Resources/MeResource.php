@@ -16,6 +16,7 @@ class MeResource extends JsonResource
             'position' => $this->whenLoaded('employee', fn () => $this->employee?->position),
             'status' => $this->whenLoaded('employee', fn () => $this->employee?->status),
             'email' => $this->email,
+            'avatar_url' => $this->avatar_path ? url('/storage/' . ltrim($this->avatar_path, '/')) : null,
             'is_active' => (bool) $this->is_active,
             'is_super_admin' => $this->is_super_admin,
             'is_head' => (bool) $this->is_head,
