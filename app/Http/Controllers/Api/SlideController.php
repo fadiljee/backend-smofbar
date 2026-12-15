@@ -17,14 +17,23 @@ class SlideController extends Controller
         'struktur_tim',
         'distribusi_dokumentasi',
         'distribusi_inflasi',
+        'produksi_hayati',
+        'produksi_mineral',
+        'produksi_industri',
     ];
 
     public function index(Request $request): JsonResponse
     {
+        $contextsParam = $request->filled('contexts')
+            ? array_values(array_filter(array_map('trim', explode(',', (string) $request->string('contexts')))))
+            : [];
+
         $slides = Slide::query()
-            ->when($request->filled('context'), fn ($q) => $q->where('context', $request->string('context')))
+            ->when(count($contextsParam) > 0, fn ($q) => $q->whereIn('context', $contextsParam))
+            ->when(count($contextsParam) === 0 && $request->filled('context'), fn ($q) => $q->where('context', $request->string('context')))
             ->when(! $request->boolean('all'), fn ($q) => $q->where('is_active', true))
             ->orderBy('sort_order')
+            ->orderBy('id')
             ->get();
 
         return response()->json(['data' => $slides]);

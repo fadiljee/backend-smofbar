@@ -21,6 +21,7 @@ class Slide extends Model implements TeamOwned
         return match ($this->context) {
             'potret' => 'humas',
             'struktur_tim' => '__super_admin__',
+            'produksi_hayati', 'produksi_mineral', 'produksi_industri' => 'produksi',
             default => 'distribusi',
         };
     }
