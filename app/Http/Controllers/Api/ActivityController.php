@@ -438,6 +438,27 @@ class ActivityController extends Controller
         }
 
         $oldPath = $recipient->evidence_image_path;
+        $nextEvidenceUrl = array_key_exists('evidence_url', $data)
+            ? $this->cleanText($data['evidence_url'])
+            : $recipient->evidence_url;
+
+        $nextImagePath = $oldPath;
+        if ($uploadedPath !== null) {
+            $nextImagePath = $uploadedPath;
+        } elseif ($request->boolean('remove_evidence_image')) {
+            $nextImagePath = null;
+        }
+
+        if ($data['status'] === 'done' && ! $nextEvidenceUrl && ! $nextImagePath) {
+            if ($uploadedPath !== null) {
+                $this->deleteEvidenceImage($uploadedPath);
+            }
+
+            return response()->json([
+                'message' => 'Wajib melampirkan minimal tautan bukti atau foto bukti sebelum menandai tugas selesai.',
+            ], 422);
+        }
+
         $updates = [
             'status' => $data['status'],
         ];
@@ -445,7 +466,7 @@ class ActivityController extends Controller
             $updates['progress_note'] = $this->cleanText($data['progress_note']);
         }
         if (array_key_exists('evidence_url', $data)) {
-            $updates['evidence_url'] = $this->cleanText($data['evidence_url']);
+            $updates['evidence_url'] = $nextEvidenceUrl;
         }
         if ($uploadedPath !== null) {
             $updates['evidence_image_path'] = $uploadedPath;
