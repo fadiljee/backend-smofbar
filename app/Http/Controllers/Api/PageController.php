@@ -60,7 +60,11 @@ class PageController extends Controller
 
             return [
                 'page' => $page->only(['code', 'slug', 'title', 'subtitle']),
-                'cards' => $cards->where('is_active', true)->values()->all(),
+                'cards' => $cards
+                    ->where('is_active', true)
+                    ->map(fn (TeamCard $c) => $c->only(['id', 'section', 'title', 'description', 'sort_order', 'is_active']))
+                    ->values()
+                    ->all(),
                 'links' => $groupedLinks,
             ];
         });
