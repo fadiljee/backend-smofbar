@@ -263,9 +263,46 @@ class EmployeeImporter
 
         $csv = Reader::createFromPath($path, 'r');
         $csv->setDelimiter($delimiter);
-        $csv->setHeaderOffset(0);
 
-        return $csv->getRecords();
+        $headers = null;
+        foreach ($csv->getRecords() as $index => $record) {
+            $cells = array_values($record);
+            if ($headers === null) {
+                $seen = [];
+                $headers = [];
+                foreach ($cells as $colIdx => $rawHeader) {
+                    $clean = preg_replace('/^\xEF\xBB\xBF/', '', (string) $rawHeader);
+                    $clean = strtolower(trim(preg_replace('/\s+/', ' ', (string) $clean)));
+                    if ($clean === '') {
+                        $headers[$colIdx] = "__empty_{$colIdx}";
+                        continue;
+                    }
+                    $count = ($seen[$clean] ?? 0) + 1;
+                    $seen[$clean] = $count;
+                    $headers[$colIdx] = $count === 1 ? $clean : "{$clean}__dup{$count}";
+                }
+                continue;
+            }
+
+            // Lewati baris yang seluruh selnya kosong (biasa muncul dari ekspor Excel)
+            $hasContent = false;
+            foreach ($cells as $c) {
+                if (trim((string) $c) !== '') {
+                    $hasContent = true;
+                    break;
+                }
+            }
+            if (! $hasContent) {
+                continue;
+            }
+
+            $assoc = [];
+            foreach ($headers as $colIdx => $headerKey) {
+                $assoc[$headerKey] = $cells[$colIdx] ?? '';
+            }
+
+            yield $index => $assoc;
+        }
     }
 
     private function pickField(array $normalized, array $keys): ?string
@@ -301,7 +338,11 @@ class EmployeeImporter
     {
         $normalized = [];
         foreach ($r as $key => $value) {
+            if (str_starts_with((string) $key, '__empty_')) {
+                continue;
+            }
             $cleanKey = preg_replace('/^\xEF\xBB\xBF/', '', (string) $key);
+            $cleanKey = preg_replace('/__dup\d+$/', '', (string) $cleanKey);
             $cleanKey = strtolower(trim(preg_replace('/\s+/', ' ', (string) $cleanKey)));
             $val = trim((string) $value);
             if ($cleanKey !== '' && (! isset($normalized[$cleanKey]) || $normalized[$cleanKey] === '')) {
