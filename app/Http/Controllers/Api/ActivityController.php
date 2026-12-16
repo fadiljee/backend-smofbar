@@ -27,6 +27,8 @@ class ActivityController extends Controller
         $userTeamIds = $user->teams()->pluck('teams.id')->all();
         $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
 
+        $isHeadOnly = (bool) ($user->is_head && ! $user->is_super_admin);
+
         $query = Activity::query()
             ->with([
                 'creator.employee:id,name,position',
@@ -63,7 +65,7 @@ class ActivityController extends Controller
                         ->orWhereHas('recipients', fn (Builder $r) => $r->where('recipient_type', 'team')->where('team_id', $teamId));
                 });
             })
-            ->when($request->boolean('mine'), fn ($q) => $this->scopeAssignedToUser($q, $user, $userTeamIds))
+            ->when(! $isHeadOnly || $request->boolean('mine'), fn ($q) => $this->scopeAssignedToUser($q, $user, $userTeamIds))
             ->orderByRaw("CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END")
             ->orderByRaw("CASE priority WHEN 'mendesak' THEN 0 WHEN 'tinggi' THEN 1 ELSE 2 END")
             ->orderBy('due_date')
