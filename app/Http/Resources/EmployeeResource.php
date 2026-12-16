@@ -34,6 +34,9 @@ class EmployeeResource extends JsonResource
             'npwp' => $this->npwp,
             'nik' => $this->nik,
             'tmt_bps_babar' => $this->tmt_bps_babar?->format('Y-m-d'),
+            'avatar_url' => $this->whenLoaded('user', fn () => $this->user?->avatar_path
+                ? url('/storage/'.ltrim($this->user->avatar_path, '/'))
+                : null),
             'teams' => $this->whenLoaded('user', fn () => $this->user?->teams->pluck('name')->values() ?? []),
         ];
     }

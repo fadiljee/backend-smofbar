@@ -23,7 +23,7 @@ class EmployeeController extends Controller
             ])
             ->where('is_active', true)
             ->whereDoesntHave('user', fn ($u) => $u->where('is_super_admin', true))
-            ->with(['user:id,employee_id', 'user.teams:id,code,name'])
+            ->with(['user:id,employee_id,avatar_path', 'user.teams:id,code,name'])
             ->when($request->filled('team'), fn ($q) => $q->whereHas('user.teams', fn ($t) => $t->where('code', $request->string('team'))))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('q'), function ($q) use ($request): void {
