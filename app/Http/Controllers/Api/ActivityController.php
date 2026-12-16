@@ -79,7 +79,7 @@ class ActivityController extends Controller
             'data' => $items,
             'meta' => [
                 'my_active_count' => $myActiveCount,
-                'can_manage' => $isExecutive,
+                'can_manage' => (bool) ($user->is_head && ! $user->is_super_admin),
             ],
         ]);
     }
@@ -122,7 +122,7 @@ class ActivityController extends Controller
     public function fastestCompletions(Request $request): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless($user->is_head && ! $user->is_super_admin, 403, 'Hanya Kepala BPS yang dapat mengelola penugasan.');
 
         $limit = max(1, min((int) $request->integer('limit', 30), 100));
         $activityId = $request->filled('activity_id') ? (int) $request->integer('activity_id') : null;
@@ -213,7 +213,7 @@ class ActivityController extends Controller
     public function recipients(Request $request, Activity $activity): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless($user->is_head && ! $user->is_super_admin, 403, 'Hanya Kepala BPS yang dapat mengelola penugasan.');
 
         $rows = $activity->recipients()
             ->with([
@@ -241,7 +241,7 @@ class ActivityController extends Controller
     public function assignees(Request $request): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless($user->is_head && ! $user->is_super_admin, 403, 'Hanya Kepala BPS yang dapat mengelola penugasan.');
 
         $teams = Team::query()->orderBy('id')->get(['id', 'code', 'name']);
         $users = User::query()
@@ -268,7 +268,7 @@ class ActivityController extends Controller
     public function store(Request $request): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless($user->is_head && ! $user->is_super_admin, 403, 'Hanya Kepala BPS yang dapat mengelola penugasan.');
 
         $data = $request->validate([
             'title' => ['required', 'string', 'max:200'],
@@ -326,7 +326,7 @@ class ActivityController extends Controller
     public function update(Request $request, Activity $activity): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless($user->is_head && ! $user->is_super_admin, 403, 'Hanya Kepala BPS yang dapat mengelola penugasan.');
 
         $data = $request->validate([
             'title' => ['sometimes', 'required', 'string', 'max:200'],
@@ -395,7 +395,7 @@ class ActivityController extends Controller
     {
         $user = $request->user();
         $userTeamIds = $user->teams()->pluck('teams.id')->all();
-        $isExecutive = (bool) ($user->is_head || $user->is_super_admin);
+        $isHeadOnly = (bool) ($user->is_head && ! $user->is_super_admin);
 
         $data = $request->validate([
             'status' => ['required', Rule::in(['open', 'in_progress', 'done'])],
@@ -406,10 +406,10 @@ class ActivityController extends Controller
             'recipient_id' => ['nullable', 'integer'],
         ]);
 
-        $recipient = $this->findTargetRecipient($activity, $user, $userTeamIds, $isExecutive, isset($data['recipient_id']) ? (int) $data['recipient_id'] : null);
+        $recipient = $this->findTargetRecipient($activity, $user, $userTeamIds, $isHeadOnly, isset($data['recipient_id']) ? (int) $data['recipient_id'] : null);
 
         if (! $recipient) {
-            abort_unless($isExecutive, 403, 'Anda tidak termasuk penerima penugasan ini.');
+            abort_unless($isHeadOnly, 403, 'Anda tidak termasuk penerima penugasan ini.');
         }
 
         $uploadedPath = null;
@@ -525,7 +525,7 @@ class ActivityController extends Controller
     public function reviseRecipient(Request $request, Activity $activity, ActivityRecipient $recipient): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless($user->is_head && ! $user->is_super_admin, 403, 'Hanya Kepala BPS yang dapat mengelola penugasan.');
         abort_unless((int) $recipient->activity_id === (int) $activity->id, 404);
 
         $data = $request->validate([
@@ -562,7 +562,7 @@ class ActivityController extends Controller
     public function toggleClose(Request $request, Activity $activity): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless($user->is_head && ! $user->is_super_admin, 403, 'Hanya Kepala BPS yang dapat mengelola penugasan.');
 
         $closed = $request->boolean('closed', true);
 
@@ -589,7 +589,7 @@ class ActivityController extends Controller
     public function destroy(Request $request, Activity $activity): Response
     {
         $user = $request->user();
-        abort_unless($user->is_head || $user->is_super_admin, 403);
+        abort_unless($user->is_head && ! $user->is_super_admin, 403, 'Hanya Kepala BPS yang dapat mengelola penugasan.');
 
         $pathsToDelete = $activity->recipients()
             ->whereNotNull('evidence_image_path')
