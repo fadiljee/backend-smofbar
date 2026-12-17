@@ -8,6 +8,7 @@ use App\Support\ActivityLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
 class MacroIndicatorController extends Controller
@@ -45,6 +46,7 @@ class MacroIndicatorController extends Controller
         }
 
         $item = MacroIndicator::create($data);
+        Cache::forget('macro_indicators:active');
 
         ActivityLogger::log('macro_indicator.create', $item, [
             'code' => $item->code,
@@ -79,6 +81,7 @@ class MacroIndicatorController extends Controller
         }
 
         $macroIndicator->update($data);
+        Cache::forget('macro_indicators:active');
 
         ActivityLogger::log('macro_indicator.update', $macroIndicator, [
             'code' => $macroIndicator->code,
@@ -96,6 +99,7 @@ class MacroIndicatorController extends Controller
         ]);
 
         $macroIndicator->delete();
+        Cache::forget('macro_indicators:active');
 
         return response()->noContent();
     }

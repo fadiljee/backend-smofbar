@@ -7,6 +7,7 @@ use App\Models\Slide;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
@@ -27,14 +28,27 @@ class SlideController extends Controller
         $contextsParam = $request->filled('contexts')
             ? array_values(array_filter(array_map('trim', explode(',', (string) $request->string('contexts')))))
             : [];
+        $singleContext = count($contextsParam) === 0 && $request->filled('context')
+            ? (string) $request->string('context')
+            : null;
+        $includeAll = $request->boolean('all');
 
-        $slides = Slide::query()
+        $fetch = fn (): array => Slide::query()
             ->when(count($contextsParam) > 0, fn ($q) => $q->whereIn('context', $contextsParam))
-            ->when(count($contextsParam) === 0 && $request->filled('context'), fn ($q) => $q->where('context', $request->string('context')))
-            ->when(! $request->boolean('all'), fn ($q) => $q->where('is_active', true))
+            ->when($singleContext !== null, fn ($q) => $q->where('context', $singleContext))
+            ->when(! $includeAll, fn ($q) => $q->where('is_active', true))
             ->orderBy('sort_order')
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->toArray();
+
+        if ($includeAll) {
+            return response()->json(['data' => $fetch()]);
+        }
+
+        $version = (int) Cache::get('slides:version', 1);
+        $cacheKey = 'slides:v'.$version.':'.md5(json_encode([$contextsParam, $singleContext]));
+        $slides = Cache::remember($cacheKey, 600, $fetch);
 
         return response()->json(['data' => $slides]);
     }
@@ -63,6 +77,7 @@ class SlideController extends Controller
 
         $slide->fill($data);
         $slide->save();
+        Cache::put('slides:version', ((int) Cache::get('slides:version', 1)) + 1, 86400);
 
         return response()->json(['data' => $slide], 201);
     }
@@ -92,6 +107,7 @@ class SlideController extends Controller
         unset($data['image']);
 
         $slide->update($data);
+        Cache::put('slides:version', ((int) Cache::get('slides:version', 1)) + 1, 86400);
 
         return response()->json(['data' => $slide]);
     }
@@ -101,6 +117,7 @@ class SlideController extends Controller
         $this->authorize('delete', $slide);
         $oldUrl = $slide->image_url;
         $slide->delete();
+        Cache::put('slides:version', ((int) Cache::get('slides:version', 1)) + 1, 86400);
         $this->deleteLocalSlideFile($oldUrl);
 
         return response()->noContent();

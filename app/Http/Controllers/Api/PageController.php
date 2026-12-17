@@ -14,10 +14,11 @@ class PageController extends Controller
 {
     public function index(): JsonResponse
     {
-        $pages = Page::query()
+        $pages = Cache::remember('pages:active', 600, fn () => Page::query()
             ->where('is_active', true)
             ->orderBy('sort_order')
-            ->get(['code', 'slug', 'title', 'subtitle', 'in_more_menu', 'sort_order']);
+            ->get(['code', 'slug', 'title', 'subtitle', 'in_more_menu', 'sort_order'])
+            ->toArray());
 
         return response()->json(['data' => $pages]);
     }

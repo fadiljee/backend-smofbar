@@ -7,6 +7,7 @@ use App\Models\Page;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
 class PageController extends Controller
@@ -35,6 +36,8 @@ class PageController extends Controller
         ]);
 
         $page = Page::create($data);
+        Cache::forget('pages:active');
+        Cache::forget("page:{$page->slug}");
 
         return response()->json(['data' => $page->load('team:id,code,name')], 201);
     }
@@ -52,14 +55,21 @@ class PageController extends Controller
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:255'],
         ]);
 
+        $oldSlug = $page->slug;
         $page->update($data);
+        Cache::forget('pages:active');
+        Cache::forget("page:{$oldSlug}");
+        Cache::forget("page:{$page->slug}");
 
         return response()->json(['data' => $page->load('team:id,code,name')]);
     }
 
     public function destroy(Page $page): Response
     {
+        $slug = $page->slug;
         $page->delete();
+        Cache::forget('pages:active');
+        Cache::forget("page:{$slug}");
 
         return response()->noContent();
     }
