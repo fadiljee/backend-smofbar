@@ -2,6 +2,9 @@
 
 namespace Tests\Unit;
 
+use App\Enums\ActivityPriority;
+use App\Enums\ActivityStatus;
+use App\Enums\ActivityTarget;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Resources\EmployeeResource;
 use App\Models\Employee;
@@ -47,13 +50,15 @@ class SecurityAndResourceTest extends TestCase
         $this->assertSame('Budi Santoso', $importer->sanitizeCsvCell('Budi Santoso'));
     }
 
-    public function test_employee_resource_masks_private_fields_for_regular_user_and_exposes_for_super_admin(): void
+    public function test_employee_resource_exposes_directory_fields_and_rank_grade(): void
     {
         $employee = new Employee([
             'nip' => '199001012015011001',
             'name' => 'Budi Santoso',
             'email' => 'budi@bps.go.id',
             'position' => 'Statistisi',
+            'rank' => 'Penata Muda',
+            'grade' => 'III/a',
             'status' => 'pns',
             'phone' => '08123456789',
         ]);
@@ -63,19 +68,18 @@ class SecurityAndResourceTest extends TestCase
         $regularRequest = Request::create('/api/employees', 'GET');
         $regularRequest->setUserResolver(fn () => $regularUser);
 
-        $regularPayload = (new EmployeeResource($employee))->resolve($regularRequest);
-        $this->assertArrayNotHasKey('nip', $regularPayload);
-        $this->assertArrayNotHasKey('email', $regularPayload);
-        $this->assertArrayNotHasKey('phone', $regularPayload);
-        $this->assertSame('Budi Santoso', $regularPayload['name']);
+        $payload = (new EmployeeResource($employee))->resolve($regularRequest);
+        $this->assertSame('Budi Santoso', $payload['name']);
+        $this->assertSame('199001012015011001', $payload['nip']);
+        $this->assertSame('budi@bps.go.id', $payload['email']);
+        $this->assertSame('08123456789', $payload['phone']);
+        $this->assertSame('Penata Muda / III/a', $payload['rank_grade']);
+    }
 
-        $superAdmin = (new User)->forceFill(['is_super_admin' => true]);
-        $superRequest = Request::create('/api/employees', 'GET');
-        $superRequest->setUserResolver(fn () => $superAdmin);
-
-        $superPayload = (new EmployeeResource($employee))->resolve($superRequest);
-        $this->assertSame('199001012015011001', $superPayload['nip']);
-        $this->assertSame('budi@bps.go.id', $superPayload['email']);
-        $this->assertSame('08123456789', $superPayload['phone']);
+    public function test_activity_enums_expose_expected_values(): void
+    {
+        $this->assertSame(['open', 'in_progress', 'done'], ActivityStatus::values());
+        $this->assertSame(['normal', 'tinggi', 'mendesak'], ActivityPriority::values());
+        $this->assertSame(['all', 'all_teams', 'team', 'user'], ActivityTarget::values());
     }
 }
