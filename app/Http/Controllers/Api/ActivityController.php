@@ -414,6 +414,18 @@ class ActivityController extends Controller
             abort_unless($isHeadOnly, 403, 'Anda tidak termasuk penerima penugasan ini.');
         }
 
+        if ($activity->closed_manually && ! $isHeadOnly) {
+            return response()->json([
+                'message' => 'Penugasan ini sudah ditutup oleh Kepala BPS dan tidak dapat diubah lagi.',
+            ], 422);
+        }
+
+        if ($recipient && $recipient->status === 'done' && ! $isHeadOnly) {
+            return response()->json([
+                'message' => 'Penugasan yang sudah ditandai selesai tidak dapat diubah lagi. Hubungi Kepala BPS jika diperlukan revisi.',
+            ], 422);
+        }
+
         $uploadedPath = null;
         if ($request->hasFile('evidence_image')) {
             $uploadedPath = $this->storeOptimizedEvidenceImage($request->file('evidence_image'));
