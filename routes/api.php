@@ -36,6 +36,9 @@ Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:lo
 Route::post('/forgot-password', [PasswordResetController::class, 'sendLink'])->middleware('throttle:5,1');
 Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middleware('throttle:5,1');
 
+// Ingest berita otomatis dari GitHub Actions (autentikasi via header X-Sync-Token)
+Route::post('/news/ingest', [NewsSyncController::class, 'ingest'])->middleware('throttle:10,1');
+
 // Wajib login
 Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/me', [AuthController::class, 'me'])->name('me');

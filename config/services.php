@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'news_ingest' => [
+        'token' => env('NEWS_INGEST_TOKEN'),
+    ],
+
 ];
