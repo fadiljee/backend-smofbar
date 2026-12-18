@@ -1,0 +1,106 @@
+name: Deploy Backend to cPanel (SSH)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-backend-cpanel
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Build & Rsync Laravel to cPanel
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check cPanel SSH secrets
+        id: check
+        env:
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+        run: |
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping cPanel deploy: CPANEL_SSH_HOST / CPANEL_SSH_USER / CPANEL_SSH_KEY secrets not configured yet."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.4 (compatible with composer lock)
+        if: steps.check.outputs.ready == 'true'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_mysql, fileinfo, gd, openssl
+          tools: composer:v2
+
+      - name: Install production Composer dependencies
+        if: steps.check.outputs.ready == 'true'
+        run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Configure SSH key
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Rsync Laravel core to cPanel (outside public_html)
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          REMOTE_BACKEND_DIR: ${{ vars.CPANEL_BACKEND_DIR || '/home/babarweb/backend-smofbar' }}
+          REMOTE_API_PUBLIC_DIR: ${{ vars.CPANEL_API_PUBLIC_DIR || '/home/babarweb/public_html/smofbar-api' }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" \
+            "mkdir -p '${REMOTE_BACKEND_DIR}' '${REMOTE_API_PUBLIC_DIR}'"
+          rsync -az --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.env' \
+            --exclude='storage/' \
+            --exclude='tests/' \
+            --exclude='node_modules/' \
+            -e "ssh -i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=no" \
+            ./ "${SSH_USER}@${SSH_HOST}:${REMOTE_BACKEND_DIR}/"
+
+      - name: Run migrations and refresh caches on cPanel
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          REMOTE_BACKEND_DIR: ${{ vars.CPANEL_BACKEND_DIR || '/home/babarweb/backend-smofbar' }}
+          REMOTE_API_PUBLIC_DIR: ${{ vars.CPANEL_API_PUBLIC_DIR || '/home/babarweb/public_html/smofbar-api' }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" bash -s <<'EOF'
+          set -e
+          cd "${REMOTE_BACKEND_DIR:-/home/babarweb/backend-smofbar}"
+          mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
+          chmod -R 775 storage bootstrap/cache
+          if [ ! -L "${REMOTE_API_PUBLIC_DIR:-/home/babarweb/public_html/smofbar-api}/storage" ]; then
+            ln -s "${REMOTE_BACKEND_DIR:-/home/babarweb/backend-smofbar}/storage/app/public" \
+              "${REMOTE_API_PUBLIC_DIR:-/home/babarweb/public_html/smofbar-api}/storage"
+          fi
+          if [ -f .env ]; then
+            php artisan migrate --force
+            php artisan config:cache
+            php artisan route:cache
+            php artisan view:cache
+          else
+            echo "WARNING: .env belum ada di server. Buat .env dulu lalu jalankan php artisan key:generate && php artisan migrate --force"
+          fi
+          EOF
