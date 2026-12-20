@@ -30,17 +30,7 @@ class DatabaseSeeder extends Seeder
             Team::updateOrCreate(['code' => $code], ['name' => $name, 'sort_order' => ++$i]);
         }
 
-        $categories = [
-            'ekonomi' => 'Ekonomi',
-            'pertambangan' => 'Pertambangan & Timah',
-            'pertanian' => 'Pertanian & Perkebunan',
-            'perikanan' => 'Perikanan',
-            'pemerintahan' => 'Pemerintahan',
-            'lingkungan' => 'Lingkungan',
-            'umum' => 'Umum',
-        ];
-
-        foreach ($categories as $slug => $name) {
+        foreach (NewsCategory::DEFAULT_CATEGORIES as $slug => $name) {
             NewsCategory::updateOrCreate(['slug' => $slug], ['name' => $name]);
         }
 

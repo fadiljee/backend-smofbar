@@ -27,6 +27,12 @@ class NewsFetcherTest extends TestCase
         $this->assertSame('ekonomi', $fetcher->classifyCategory('Inflasi daerah terkendali'));
         $this->assertSame('lingkungan', $fetcher->classifyCategory('Rehabilitasi hutan mangrove pesisir'));
         $this->assertSame('pemerintahan', $fetcher->classifyCategory('Bupati membahas APBD bersama DPRD'));
+        $this->assertSame('ketenagakerjaan', $fetcher->classifyCategory('Disnaker gelar job fair tekan pengangguran dan serap tenaga kerja'));
+        $this->assertSame('kemiskinan', $fetcher->classifyCategory('Penyaluran bansos PKH dan BLT untuk tekan kemiskinan'));
+        $this->assertSame('kesehatan', $fetcher->classifyCategory('Puskesmas dan posyandu gencarkan pencegahan stunting serta gizi balita'));
+        $this->assertSame('pendidikan', $fetcher->classifyCategory('Disdik salurkan beasiswa bagi siswa sekolah di Bangka Barat'));
+        $this->assertSame('kependudukan', $fetcher->classifyCategory('Dukcapil percepat layanan KTP penduduk dan potensi desa'));
+        $this->assertSame('sosial', $fetcher->classifyCategory('Dinsos salurkan bantuan kesejahteraan sosial bagi lansia dan disabilitas'));
         $this->assertSame('umum', $fetcher->classifyCategory('Kegiatan gotong royong warga'));
     }
 }
