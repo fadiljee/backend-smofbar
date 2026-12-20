@@ -149,6 +149,7 @@ class NewsSyncController extends Controller
         ]);
 
         try {
+            NewsCategory::ensureDefaults();
             $categories = NewsCategory::pluck('id', 'slug');
             $fallbackCategoryId = $categories->get('umum') ?? $categories->first();
             $now = now();

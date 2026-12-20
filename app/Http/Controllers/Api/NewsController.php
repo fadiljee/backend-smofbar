@@ -7,6 +7,7 @@ use App\Http\Resources\NewsDetailResource;
 use App\Http\Resources\NewsResource;
 use App\Models\News;
 use App\Models\NewsArchive;
+use App\Models\NewsCategory;
 use App\Services\NewsFetcher;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -28,6 +29,26 @@ class NewsController extends Controller
         }
 
         return $query;
+    }
+
+    private function applyCategoryFilter(Builder $query, Request $request): Builder
+    {
+        if (! $request->filled('category')) {
+            return $query;
+        }
+
+        $slugs = array_values(array_filter(array_map(
+            static fn (string $s): string => trim($s),
+            explode(',', (string) $request->string('category'))
+        )));
+
+        if ($slugs === []) {
+            return $query;
+        }
+
+        return count($slugs) > 1
+            ? $query->whereHas('category', fn ($x) => $x->whereIn('slug', $slugs))
+            : $query->whereHas('category', fn ($x) => $x->where('slug', $slugs[0]));
     }
 
     private function applyDateFilters(Builder $query, Request $request): Builder
@@ -119,7 +140,6 @@ class NewsController extends Controller
             ->select(['id', 'news_category_id', 'title', 'url', 'source', 'region', 'image_url', 'published_at'])
             ->with('category:id,slug,name')
             ->where('published_at', '>=', $cutoff)
-            ->when($request->filled('category'), fn ($q) => $q->whereHas('category', fn ($x) => $x->where('slug', $request->string('category'))))
             ->when($request->filled('region'), fn ($q) => $q->whereRaw('LOWER(region) LIKE ?', ['%'.Str::lower((string) $request->string('region')).'%']))
             ->when($request->filled('q'), function ($q) use ($request, $isMysqlFamily) {
                 $search = (string) $request->string('q');
@@ -129,6 +149,7 @@ class NewsController extends Controller
                     : $q->where('title', 'like', '%'.$search.'%');
             });
 
+        $this->applyCategoryFilter($query, $request);
         $this->applyDateFilters($query, $request);
         $this->excludeCrimeNews($query)->orderByDesc('published_at');
 
@@ -145,7 +166,6 @@ class NewsController extends Controller
         $query = NewsArchive::query()
             ->select(['id', 'news_category_id', 'title', 'url', 'source', 'region', 'image_url', 'published_at'])
             ->with('category:id,slug,name')
-            ->when($request->filled('category'), fn ($q) => $q->whereHas('category', fn ($x) => $x->where('slug', $request->string('category'))))
             ->when($request->filled('region'), fn ($q) => $q->whereRaw('LOWER(region) LIKE ?', ['%'.Str::lower((string) $request->string('region')).'%']))
             ->when($request->filled('q'), function ($q) use ($request, $isMysqlFamily) {
                 $search = (string) $request->string('q');
@@ -155,6 +175,7 @@ class NewsController extends Controller
                     : $q->where('title', 'like', '%'.$search.'%');
             });
 
+        $this->applyCategoryFilter($query, $request);
         $this->applyDateFilters($query, $request);
         $this->excludeCrimeNews($query)->orderByDesc('published_at');
 
@@ -173,6 +194,7 @@ class NewsController extends Controller
     {
         $data = $request->validate([
             'news_category_id' => ['nullable', 'integer', 'exists:news_categories,id'],
+            'category_slug' => ['nullable', 'string', 'max:60'],
             'title' => ['required', 'string', 'max:300'],
             'url' => ['required', 'url:http,https', 'max:1000'],
             'source' => ['required', 'string', 'max:100'],
@@ -181,6 +203,11 @@ class NewsController extends Controller
             'image_url' => ['nullable', 'url:http,https', 'max:1000'],
             'published_at' => ['required', 'date'],
         ]);
+
+        if (empty($data['news_category_id']) && ! empty($data['category_slug'])) {
+            $data['news_category_id'] = NewsCategory::resolveIdBySlug($data['category_slug']);
+        }
+        unset($data['category_slug']);
 
         $data['url_hash'] = hash('sha256', $data['url']);
         $data['title_hash'] = hash('sha256', (string) Str::of($data['title'])->lower()->squish());
@@ -198,6 +225,7 @@ class NewsController extends Controller
 
         $data = $request->validate([
             'news_category_id' => ['nullable', 'integer', 'exists:news_categories,id'],
+            'category_slug' => ['nullable', 'string', 'max:60'],
             'title' => ['sometimes', 'string', 'max:300'],
             'url' => ['sometimes', 'url:http,https', 'max:1000'],
             'source' => ['sometimes', 'string', 'max:100'],
@@ -206,6 +234,11 @@ class NewsController extends Controller
             'image_url' => ['nullable', 'url:http,https', 'max:1000'],
             'published_at' => ['sometimes', 'date'],
         ]);
+
+        if (empty($data['news_category_id']) && ! empty($data['category_slug'])) {
+            $data['news_category_id'] = NewsCategory::resolveIdBySlug($data['category_slug']);
+        }
+        unset($data['category_slug']);
 
         if (isset($data['url'])) {
             $data['url_hash'] = hash('sha256', $data['url']);

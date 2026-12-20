@@ -5,6 +5,7 @@ namespace App\Policies;
 use App\Contracts\TeamOwned;
 use App\Models\EvaluationPeriod;
 use App\Models\Link;
+use App\Models\News;
 use App\Models\Slide;
 use App\Models\User;
 
@@ -32,6 +33,10 @@ class TeamContentPolicy
 
         if ($model instanceof EvaluationPeriod && $user->is_super_admin) {
             return true;
+        }
+
+        if ($model instanceof News || $model === News::class) {
+            return $user->isAdminOfTeam('nerwilis') || $user->isAdminOfTeam('sosial');
         }
 
         if ($model instanceof TeamOwned) {
@@ -67,6 +72,10 @@ class TeamContentPolicy
             return true;
         }
 
+        if ($model instanceof News) {
+            return $user->isAdminOfTeam('nerwilis') || $user->isAdminOfTeam('sosial');
+        }
+
         return $user->isAdminOfTeam($model->ownerTeamCode());
     }
 
@@ -82,6 +91,10 @@ class TeamContentPolicy
 
         if ($model instanceof EvaluationPeriod && $user->is_super_admin) {
             return true;
+        }
+
+        if ($model instanceof News) {
+            return $user->isAdminOfTeam('nerwilis') || $user->isAdminOfTeam('sosial');
         }
 
         return $user->isAdminOfTeam($model->ownerTeamCode());
