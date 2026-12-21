@@ -16,10 +16,14 @@ class TeamOwnershipTest extends TestCase
         $potret = new Slide(['context' => 'potret']);
         $distDoc = new Slide(['context' => 'distribusi_dokumentasi']);
         $distInf = new Slide(['context' => 'distribusi_inflasi']);
+        $prodHayati = new Slide(['context' => 'produksi_hayati']);
+        $sosialDoc = new Slide(['context' => 'sosial_dokumentasi']);
 
         $this->assertSame('humas', $potret->ownerTeamCode());
         $this->assertSame('distribusi', $distDoc->ownerTeamCode());
         $this->assertSame('distribusi', $distInf->ownerTeamCode());
+        $this->assertSame('produksi', $prodHayati->ownerTeamCode());
+        $this->assertSame('sosial', $sosialDoc->ownerTeamCode());
     }
 
     public function test_news_owner_team_is_nerwilis(): void

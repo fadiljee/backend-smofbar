@@ -87,6 +87,8 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::delete('/links/sections', [LinkController::class, 'destroySection']);
     Route::apiResource('links', LinkController::class)->except(['show']);
     Route::post('/news', [NewsController::class, 'store']);
+    Route::put('/news/archive/{newsArchive}', [NewsController::class, 'updateArchive']);
+    Route::delete('/news/archive/{newsArchive}', [NewsController::class, 'destroyArchive']);
     Route::put('/news/{news}', [NewsController::class, 'update']);
     Route::delete('/news/{news}', [NewsController::class, 'destroy']);
     Route::get('/nerwilis/news-sync/logs', [NewsSyncController::class, 'index']);

@@ -21,6 +21,7 @@ class SlideController extends Controller
         'produksi_hayati',
         'produksi_mineral',
         'produksi_industri',
+        'sosial_dokumentasi',
     ];
 
     public function index(Request $request): JsonResponse

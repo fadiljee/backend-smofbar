@@ -6,6 +6,7 @@ use App\Contracts\TeamOwned;
 use App\Models\EvaluationPeriod;
 use App\Models\Link;
 use App\Models\News;
+use App\Models\NewsArchive;
 use App\Models\Slide;
 use App\Models\User;
 
@@ -35,7 +36,7 @@ class TeamContentPolicy
             return true;
         }
 
-        if ($model instanceof News || $model === News::class) {
+        if ($model instanceof News || $model instanceof NewsArchive || $model === News::class || $model === NewsArchive::class) {
             return $user->isAdminOfTeam('nerwilis') || $user->isAdminOfTeam('sosial');
         }
 
@@ -48,7 +49,7 @@ class TeamContentPolicy
         }
 
         if ($model === Slide::class) {
-            return $user->is_super_admin || $user->isAdminOfTeam('humas') || $user->isAdminOfTeam('distribusi');
+            return $user->is_super_admin || $user->isAdminOfTeam('humas') || $user->isAdminOfTeam('distribusi') || $user->isAdminOfTeam('produksi') || $user->isAdminOfTeam('sosial');
         }
 
         if (property_exists($model, 'ownerTeam')) {
@@ -72,7 +73,7 @@ class TeamContentPolicy
             return true;
         }
 
-        if ($model instanceof News) {
+        if ($model instanceof News || $model instanceof NewsArchive) {
             return $user->isAdminOfTeam('nerwilis') || $user->isAdminOfTeam('sosial');
         }
 
@@ -93,7 +94,7 @@ class TeamContentPolicy
             return true;
         }
 
-        if ($model instanceof News) {
+        if ($model instanceof News || $model instanceof NewsArchive) {
             return $user->isAdminOfTeam('nerwilis') || $user->isAdminOfTeam('sosial');
         }
 

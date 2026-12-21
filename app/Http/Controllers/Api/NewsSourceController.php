@@ -14,7 +14,7 @@ class NewsSourceController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        abort_unless($request->user()->isAdminOfTeam('nerwilis'), 403);
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
         $sources = NewsSource::query()
             ->orderByDesc('is_active')
@@ -26,7 +26,7 @@ class NewsSourceController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        abort_unless($request->user()->isAdminOfTeam('nerwilis'), 403);
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
@@ -57,7 +57,7 @@ class NewsSourceController extends Controller
 
     public function update(Request $request, NewsSource $newsSource): JsonResponse
     {
-        abort_unless($request->user()->isAdminOfTeam('nerwilis'), 403);
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:120'],
@@ -85,7 +85,7 @@ class NewsSourceController extends Controller
 
     public function destroy(Request $request, NewsSource $newsSource): Response
     {
-        abort_unless($request->user()->isAdminOfTeam('nerwilis'), 403);
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
         $newsSource->delete();
 
         return response()->noContent();

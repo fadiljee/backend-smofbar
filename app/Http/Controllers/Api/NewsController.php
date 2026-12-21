@@ -259,4 +259,45 @@ class NewsController extends Controller
 
         return response()->noContent();
     }
+
+    public function updateArchive(Request $request, NewsArchive $newsArchive): NewsDetailResource
+    {
+        $this->authorize('update', $newsArchive);
+
+        $data = $request->validate([
+            'news_category_id' => ['nullable', 'integer', 'exists:news_categories,id'],
+            'category_slug' => ['nullable', 'string', 'max:60'],
+            'title' => ['sometimes', 'string', 'max:300'],
+            'url' => ['sometimes', 'url:http,https', 'max:1000'],
+            'source' => ['sometimes', 'string', 'max:100'],
+            'region' => ['nullable', 'string', 'max:60'],
+            'summary' => ['nullable', 'string'],
+            'image_url' => ['nullable', 'url:http,https', 'max:1000'],
+            'published_at' => ['sometimes', 'date'],
+        ]);
+
+        if (empty($data['news_category_id']) && ! empty($data['category_slug'])) {
+            $data['news_category_id'] = NewsCategory::resolveIdBySlug($data['category_slug']);
+        }
+        unset($data['category_slug']);
+
+        if (isset($data['url'])) {
+            $data['url_hash'] = hash('sha256', $data['url']);
+        }
+        if (isset($data['title'])) {
+            $data['title_hash'] = hash('sha256', (string) Str::of($data['title'])->lower()->squish());
+        }
+
+        $newsArchive->update($data);
+
+        return new NewsDetailResource($newsArchive->load('category:id,slug,name'));
+    }
+
+    public function destroyArchive(NewsArchive $newsArchive): Response
+    {
+        $this->authorize('delete', $newsArchive);
+        $newsArchive->delete();
+
+        return response()->noContent();
+    }
 }
