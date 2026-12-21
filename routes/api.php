@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\ProductionController;
 use App\Http\Controllers\Api\SektoralController;
 use App\Http\Controllers\Api\SlideController;
+use App\Http\Controllers\Api\SocialSurveyController;
 use App\Http\Controllers\Api\TeamCardController;
 use App\Http\Controllers\Api\ZiController;
 use Illuminate\Support\Facades\Route;
@@ -54,6 +55,8 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/news/{news}', [NewsController::class, 'show']);
     Route::get('/employees', [EmployeeController::class, 'index']);
     Route::get('/slides', [SlideController::class, 'index']);
+    Route::get('/sosial/surveys', [SocialSurveyController::class, 'index']);
+    Route::get('/sosial/surveys/{survey}', [SocialSurveyController::class, 'show']);
     Route::get('/macro-indicators', [MacroIndicatorController::class, 'index']);
     Route::get('/production/pillars', [ProductionController::class, 'pillars']);
     Route::get('/sektoral', [SektoralController::class, 'index']);
@@ -102,6 +105,15 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::post('/slides', [SlideController::class, 'store']);
     Route::put('/slides/{slide}', [SlideController::class, 'update']);
     Route::delete('/slides/{slide}', [SlideController::class, 'destroy']);
+
+    Route::post('/sosial/surveys', [SocialSurveyController::class, 'store']);
+    Route::put('/sosial/surveys/{survey}', [SocialSurveyController::class, 'update']);
+    Route::delete('/sosial/surveys/{survey}', [SocialSurveyController::class, 'destroy']);
+    Route::post('/sosial/surveys/{survey}/import', [SocialSurveyController::class, 'importRows']);
+    Route::post('/sosial/surveys/{survey}/assignments', [SocialSurveyController::class, 'storeAssignment']);
+    Route::put('/sosial/surveys/{survey}/assignments/bulk', [SocialSurveyController::class, 'bulkUpdateAssignments']);
+    Route::put('/sosial/assignments/{assignment}', [SocialSurveyController::class, 'updateAssignment']);
+    Route::delete('/sosial/assignments/{assignment}', [SocialSurveyController::class, 'destroyAssignment']);
 
     Route::post('/production/pillars', [ProductionController::class, 'storePillar']);
     Route::put('/production/pillars/{pillar}', [ProductionController::class, 'updatePillar']);
