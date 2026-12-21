@@ -19,7 +19,7 @@ class NewsSyncController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        abort_unless($request->user()->isAdminOfTeam('nerwilis'), 403);
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
         $perPage = max(1, min((int) $request->integer('per_page', 15), 50));
 
@@ -70,7 +70,7 @@ class NewsSyncController extends Controller
 
     public function runSync(Request $request): JsonResponse
     {
-        abort_unless($request->user()->isAdminOfTeam('nerwilis'), 403);
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
         $exitCode = Artisan::call('news:sync', ['--trigger' => 'manual']);
         $output = trim(Artisan::output());
@@ -93,7 +93,7 @@ class NewsSyncController extends Controller
 
     public function runArchive(Request $request): JsonResponse
     {
-        abort_unless($request->user()->isAdminOfTeam('nerwilis'), 403);
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
         $days = max(1, min((int) $request->integer('days', 7), 3650));
         $exitCode = Artisan::call('news:archive', ['--days' => $days]);

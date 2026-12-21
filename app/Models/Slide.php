@@ -22,6 +22,7 @@ class Slide extends Model implements TeamOwned
             'potret' => 'humas',
             'struktur_tim' => '__super_admin__',
             'produksi_hayati', 'produksi_mineral', 'produksi_industri' => 'produksi',
+            'sosial_dokumentasi' => 'sosial',
             default => 'distribusi',
         };
     }
