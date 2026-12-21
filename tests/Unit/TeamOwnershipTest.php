@@ -5,6 +5,8 @@ namespace Tests\Unit;
 use App\Models\Link;
 use App\Models\News;
 use App\Models\Slide;
+use App\Models\SocialSurvey;
+use App\Models\SocialSurveyAssignment;
 use App\Models\Team;
 use App\Models\User;
 use Tests\TestCase;
@@ -29,6 +31,16 @@ class TeamOwnershipTest extends TestCase
     public function test_news_owner_team_is_nerwilis(): void
     {
         $this->assertSame('nerwilis', (new News)->ownerTeamCode());
+    }
+
+    public function test_social_survey_owner_team_is_sosial(): void
+    {
+        $this->assertSame('sosial', (new SocialSurvey)->ownerTeamCode());
+        $this->assertSame('sosial', (new SocialSurveyAssignment)->ownerTeamCode());
+        $this->assertSame(
+            'mentok|belo laut|0015|50075|indah permata sari',
+            SocialSurveyAssignment::makeRowKey(' MENTOK ', '0015', '50075', 'Indah Permata Sari', 'Belo Laut')
+        );
     }
 
     public function test_link_owner_team_uses_related_team_code(): void
