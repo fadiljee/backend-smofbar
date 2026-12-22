@@ -42,6 +42,15 @@ class TeamCardController extends Controller
             'title' => ['required', 'string', 'max:150'],
             'section' => ['nullable', 'string', 'max:60', 'alpha_dash', 'not_in:home_matriks'],
             'description' => ['nullable', 'string', 'max:400'],
+            'display_config' => ['nullable', 'array'],
+            'display_config.span' => ['nullable', Rule::in(TeamCard::SPAN_OPTIONS)],
+            'display_config.variant' => ['nullable', Rule::in(TeamCard::VARIANT_OPTIONS)],
+            'display_config.item_style' => ['nullable', Rule::in(TeamCard::ITEM_STYLE_OPTIONS)],
+            'display_config.icon' => ['nullable', Rule::in(TeamCard::ICON_OPTIONS)],
+            'display_config.icon_tone' => ['nullable', Rule::in(TeamCard::ICON_TONE_OPTIONS)],
+            'display_config.kicker' => ['nullable', 'string', 'max:80'],
+            'display_config.badge_text' => ['nullable', 'string', 'max:40'],
+            'display_config.show_count' => ['nullable', 'boolean'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
@@ -75,6 +84,9 @@ class TeamCardController extends Controller
             'section' => $section,
             'title' => trim($data['title']),
             'description' => isset($data['description']) && trim($data['description']) !== '' ? trim($data['description']) : null,
+            'display_config' => array_key_exists('display_config', $data)
+                ? TeamCard::sanitizeDisplayConfig($data['display_config'])
+                : null,
             'sort_order' => $nextOrder,
             'is_active' => $data['is_active'] ?? true,
         ]);
@@ -103,6 +115,15 @@ class TeamCardController extends Controller
                     ->ignore($teamCard->id),
             ],
             'description' => ['nullable', 'string', 'max:400'],
+            'display_config' => ['nullable', 'array'],
+            'display_config.span' => ['nullable', Rule::in(TeamCard::SPAN_OPTIONS)],
+            'display_config.variant' => ['nullable', Rule::in(TeamCard::VARIANT_OPTIONS)],
+            'display_config.item_style' => ['nullable', Rule::in(TeamCard::ITEM_STYLE_OPTIONS)],
+            'display_config.icon' => ['nullable', Rule::in(TeamCard::ICON_OPTIONS)],
+            'display_config.icon_tone' => ['nullable', Rule::in(TeamCard::ICON_TONE_OPTIONS)],
+            'display_config.kicker' => ['nullable', 'string', 'max:80'],
+            'display_config.badge_text' => ['nullable', 'string', 'max:40'],
+            'display_config.show_count' => ['nullable', 'boolean'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
@@ -117,6 +138,9 @@ class TeamCardController extends Controller
             if (array_key_exists('description', $data)) {
                 $desc = $data['description'];
                 $teamCard->description = ($desc !== null && trim($desc) !== '') ? trim($desc) : null;
+            }
+            if (array_key_exists('display_config', $data)) {
+                $teamCard->display_config = TeamCard::sanitizeDisplayConfig($data['display_config']);
             }
             if (array_key_exists('sort_order', $data)) {
                 $teamCard->sort_order = (int) $data['sort_order'];
