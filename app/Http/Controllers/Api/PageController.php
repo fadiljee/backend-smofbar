@@ -37,7 +37,7 @@ class PageController extends Controller
                     ->where('team_id', $page->team_id)
                     ->orderBy('sort_order')
                     ->orderBy('id')
-                    ->get(['id', 'section', 'title', 'description', 'sort_order', 'is_active'])
+                    ->get(['id', 'section', 'title', 'description', 'display_config', 'sort_order', 'is_active'])
                 : collect();
 
             $inactiveSections = $cards
@@ -63,7 +63,7 @@ class PageController extends Controller
                 'page' => $page->only(['code', 'slug', 'title', 'subtitle']),
                 'cards' => $cards
                     ->where('is_active', true)
-                    ->map(fn (TeamCard $c) => $c->only(['id', 'section', 'title', 'description', 'sort_order', 'is_active']))
+                    ->map(fn (TeamCard $c) => $c->only(['id', 'section', 'title', 'description', 'display_config', 'sort_order', 'is_active']))
                     ->values()
                     ->all(),
                 'links' => $groupedLinks,
