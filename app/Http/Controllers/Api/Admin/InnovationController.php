@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Innovation;
+use App\Support\PublicStorageUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -138,21 +139,9 @@ class InnovationController extends Controller
 
     private function deleteLocalLogoFile(?string $logoUrl): void
     {
-        if (! $logoUrl) {
-            return;
-        }
-        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
-        $urlHost = parse_url($logoUrl, PHP_URL_HOST);
-        if ($urlHost && $appHost && strcasecmp($urlHost, $appHost) !== 0) {
-            return;
-        }
-        $parsedPath = parse_url($logoUrl, PHP_URL_PATH);
-        if (is_string($parsedPath) && str_starts_with($parsedPath, '/storage/innovations/')) {
-            $relative = ltrim(substr($parsedPath, strlen('/storage/')), '/');
-            if ($relative === '' || str_contains($relative, '..')) {
-                return;
-            }
-            Storage::disk('public')->delete('innovations/'.basename($relative));
+        $relative = PublicStorageUrl::extractRelativePath($logoUrl, 'innovations');
+        if ($relative !== null) {
+            Storage::disk('public')->delete($relative);
         }
     }
 }

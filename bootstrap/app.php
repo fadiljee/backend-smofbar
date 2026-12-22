@@ -31,6 +31,7 @@ return Application::configure(basePath: dirname(__DIR__))
         );
         $middleware->append(SecurityHeaders::class);
         $middleware->statefulApi();
+        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : '/');
         $middleware->alias([
             'usable' => EnsureAccountUsable::class,
             'super' => EnsureSuperAdmin::class,
