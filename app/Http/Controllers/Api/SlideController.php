@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Slide;
+use App\Support\PublicStorageUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -126,21 +127,9 @@ class SlideController extends Controller
 
     private function deleteLocalSlideFile(?string $imageUrl): void
     {
-        if (! $imageUrl) {
-            return;
-        }
-        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
-        $urlHost = parse_url($imageUrl, PHP_URL_HOST);
-        if ($urlHost && $appHost && strcasecmp($urlHost, $appHost) !== 0) {
-            return;
-        }
-        $parsedPath = parse_url($imageUrl, PHP_URL_PATH);
-        if (is_string($parsedPath) && str_starts_with($parsedPath, '/storage/slides/')) {
-            $relative = ltrim(substr($parsedPath, strlen('/storage/')), '/');
-            if ($relative === '' || str_contains($relative, '..')) {
-                return;
-            }
-            Storage::disk('public')->delete('slides/'.basename($relative));
+        $relative = PublicStorageUrl::extractRelativePath($imageUrl, 'slides');
+        if ($relative !== null) {
+            Storage::disk('public')->delete($relative);
         }
     }
 }
