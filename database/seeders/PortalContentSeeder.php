@@ -13,6 +13,7 @@ class PortalContentSeeder extends Seeder
             LinkSeeder::class,
             ProductionSeeder::class,
             SektoralSeeder::class,
+            SektoralActivitySeeder::class,
             ZiSeeder::class,
             SlideSeeder::class,
             NewsSeeder::class,
