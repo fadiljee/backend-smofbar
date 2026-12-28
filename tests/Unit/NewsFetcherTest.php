@@ -542,4 +542,88 @@ XML;
         $this->assertSame('failed', $hintResult['status']);
         $this->assertStringContainsString('YOUTUBE_API_KEY', (string) $hintResult['error']);
     }
+
+    public function test_parses_youtube_relative_dates_and_falls_back_to_yt_initial_data_on_503(): void
+    {
+        $now = now()->setTimezone('Asia/Jakarta');
+
+        $this->assertSame(5, (int) round(NewsFetcher::parseYouTubeRelativeDate('5 mnt lalu', $now)?->diffInMinutes($now)));
+        $this->assertSame(4, (int) round(NewsFetcher::parseYouTubeRelativeDate('4 jam lalu', $now)?->diffInHours($now)));
+        $this->assertSame(1, (int) round(NewsFetcher::parseYouTubeRelativeDate('1 h lalu', $now)?->diffInDays($now)));
+        $this->assertSame(21, (int) round(NewsFetcher::parseYouTubeRelativeDate('Streaming 3 mgg lalu', $now)?->diffInDays($now)));
+        $this->assertSame(30, (int) round(NewsFetcher::parseYouTubeRelativeDate('Streaming 1 bln lalu', $now)?->diffInDays($now)));
+        $this->assertSame(10, (int) round(NewsFetcher::parseYouTubeRelativeDate("10\xC2\xA0min ago", $now)?->diffInMinutes($now)));
+        $this->assertSame(4, (int) round(NewsFetcher::parseYouTubeRelativeDate('4h ago', $now)?->diffInHours($now)));
+        $this->assertSame(2, (int) round(NewsFetcher::parseYouTubeRelativeDate('2d ago', $now)?->diffInDays($now)));
+        $this->assertSame(7, (int) round(NewsFetcher::parseYouTubeRelativeDate('1w ago', $now)?->diffInDays($now)));
+        $this->assertNull(NewsFetcher::parseYouTubeRelativeDate('Scheduled live', $now));
+
+        Http::preventStrayRequests();
+        $categories = collect(['ekonomi' => 1, 'umum' => 7]);
+        $ytData = [
+            'metadata' => [
+                'channelMetadataRenderer' => [
+                    'title' => 'Bangka Pos Official',
+                    'externalId' => 'UCSqLcfXiAZs6rGMqAgkxZlQ',
+                ],
+            ],
+            'contents' => [
+                'items' => [
+                    [
+                        'lockupViewModel' => [
+                            'contentId' => 'abc123DEF45',
+                            'contentType' => 'LOCKUP_CONTENT_TYPE_VIDEO',
+                            'metadata' => [
+                                'lockupMetadataViewModel' => [
+                                    'title' => ['content' => 'Arus Pelabuhan Tanjung Kalian Mentok Naik'],
+                                    'metadata' => [
+                                        'contentMetadataViewModel' => [
+                                            'metadataRows' => [
+                                                ['metadataParts' => [['text' => ['content' => '120']]]],
+                                                ['metadataParts' => [['text' => ['content' => '2 jam lalu']]]],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                    [
+                        'lockupViewModel' => [
+                            'contentId' => 'old123DEF45',
+                            'contentType' => 'LOCKUP_CONTENT_TYPE_VIDEO',
+                            'metadata' => [
+                                'lockupMetadataViewModel' => [
+                                    'title' => ['content' => 'Video Lama Bangka Barat Bulan Lalu'],
+                                    'metadata' => [
+                                        'contentMetadataViewModel' => [
+                                            'metadataRows' => [
+                                                ['metadataParts' => [['text' => ['content' => 'Streaming 1 bln lalu']]]],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $ytHtml = '<script>var ytInitialData = '.json_encode($ytData).';</script>';
+
+        Http::fake([
+            'https://www.youtube.com/@BangkaposOfficial/videos' => Http::response($ytHtml, 200),
+            'https://www.youtube.com/feeds/videos.xml?channel_id=UCSqLcfXiAZs6rGMqAgkxZlQ' => Http::response('Service Unavailable', 503),
+        ]);
+
+        $fetcher = new NewsFetcher(static fn (): bool => true, '');
+        $res = $fetcher->fetchSingleSource('Bangkapos YT', 'https://www.youtube.com/@BangkaposOfficial/videos', $categories);
+
+        $this->assertSame('ok', $res['status']);
+        $this->assertCount(1, $res['items']);
+        $this->assertSame('Mentok', $res['items'][0]['region']);
+        $this->assertSame($categories['ekonomi'], $res['items'][0]['category_id']);
+        $this->assertSame('https://www.youtube.com/watch?v=abc123DEF45', $res['items'][0]['url']);
+        $this->assertSame('https://i.ytimg.com/vi/abc123DEF45/hqdefault.jpg', $res['items'][0]['image_url']);
+    }
 }

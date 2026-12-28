@@ -742,6 +742,7 @@ class NewsFetcher
                     ->withOptions(['allow_redirects' => false])
                     ->withHeaders([
                         'Accept' => 'application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8',
+                        'Accept-Language' => 'id-ID,id;q=0.9,en;q=0.5',
                     ])
                     ->withUserAgent(self::USER_AGENT)
                     ->get($currentUrl);
@@ -996,10 +997,49 @@ class NewsFetcher
                 }
             }
 
-            // 2. Jika YouTube handle/channel HTML, ekstrak channel_id -> Atom RSS resmi
+            // 2. Jika YouTube handle/channel HTML, coba Atom RSS resmi lalu fallback ytInitialData tanpa API key
             if ($this->isYouTubeHost($finalUrl)) {
                 $ytFeedUrl = $this->extractYouTubeFeedFromHtml($body) ?? $this->buildGoogleNewsSiteFeed($rawUrl);
                 $ytResp = $this->safeGet($ytFeedUrl);
+                if ($ytResp['ok']) {
+                    $ytItems = $this->parseXmlFeed($ytResp['body'], $defaultSource, $categories);
+                    if ($ytItems !== null) {
+                        return [
+                            'status' => count($ytItems) > 0 ? 'ok' : 'empty',
+                            'error' => count($ytItems) > 0 ? null : 'Tidak ada video relevan Bangka Barat terbaru.',
+                            'resolved_url' => $ytResp['url'],
+                            'items' => $ytItems,
+                        ];
+                    }
+                }
+
+                $usedUrl = $finalUrl;
+                $ytInitialItems = $this->parseYouTubeInitialData($body, $defaultSource, $categories);
+                $urlPath = rtrim((string) parse_url($finalUrl, PHP_URL_PATH), '/');
+                if (($ytInitialItems === null || $ytInitialItems === []) && ! preg_match('#/(videos|streams)$#i', $urlPath)) {
+                    $parts = parse_url($finalUrl);
+                    if (is_array($parts) && ! empty($parts['scheme']) && ! empty($parts['host'])) {
+                        $videosUrl = $parts['scheme'].'://'.$parts['host'].$urlPath.'/videos';
+                        $videosResp = $this->safeGet($videosUrl);
+                        if ($videosResp['ok']) {
+                            $retryItems = $this->parseYouTubeInitialData($videosResp['body'], $defaultSource, $categories);
+                            if ($retryItems !== null) {
+                                $ytInitialItems = $retryItems;
+                                $usedUrl = $videosResp['url'];
+                            }
+                        }
+                    }
+                }
+
+                if ($ytInitialItems !== null) {
+                    return [
+                        'status' => count($ytInitialItems) > 0 ? 'ok' : 'empty',
+                        'error' => count($ytInitialItems) > 0 ? null : 'Tidak ada video relevan Bangka Barat dalam '.self::MAX_SYNC_AGE_DAYS.' hari terakhir.',
+                        'resolved_url' => $usedUrl,
+                        'items' => $ytInitialItems,
+                    ];
+                }
+
                 if (! $ytResp['ok']) {
                     $errorMsg = ($ytResp['status'] === 503 && $this->youtubeApiKey() === '')
                         ? 'YouTube RSS gagal (HTTP 503). Atur YOUTUBE_API_KEY di .env untuk memakai YouTube Data API v3.'
@@ -1013,21 +1053,11 @@ class NewsFetcher
                     ];
                 }
 
-                $ytItems = $this->parseXmlFeed($ytResp['body'], $defaultSource, $categories);
-                if ($ytItems === null) {
-                    return [
-                        'status' => 'empty',
-                        'error' => 'Format feed YouTube tidak dikenali.',
-                        'resolved_url' => $ytResp['url'],
-                        'items' => [],
-                    ];
-                }
-
                 return [
-                    'status' => count($ytItems) > 0 ? 'ok' : 'empty',
-                    'error' => count($ytItems) > 0 ? null : 'Tidak ada video relevan Bangka Barat terbaru.',
+                    'status' => 'empty',
+                    'error' => 'Format feed YouTube tidak dikenali.',
                     'resolved_url' => $ytResp['url'],
-                    'items' => $ytItems,
+                    'items' => [],
                 ];
             }
 
@@ -1881,6 +1911,165 @@ class NewsFetcher
 
             return null;
         }
+    }
+
+    public static function parseYouTubeRelativeDate(string $text, ?Carbon $now = null): ?Carbon
+    {
+        $tz = config('app.timezone', 'Asia/Jakarta');
+        $base = ($now ? $now->copy() : now())->setTimezone($tz);
+        $clean = str_replace(["\xC2\xA0", "\u{200B}"], ' ', $text);
+        $clean = trim((string) preg_replace('/\s+/u', ' ', $clean));
+        $clean = trim((string) preg_replace('/^(?:streaming|streamed|ditayangkan|premiered)\s+/iu', '', $clean));
+
+        if (preg_match('/(\d+)\s*([a-zA-Z]+)\s+(lalu|ago)\b/iu', $clean, $match) !== 1) {
+            return null;
+        }
+
+        $value = (int) $match[1];
+        $unit = strtolower($match[2]);
+        $lang = strtolower($match[3]);
+
+        if ($lang === 'lalu') {
+            return match ($unit) {
+                'dtk', 'detik' => $base->subSeconds($value),
+                'mnt', 'menit' => $base->subMinutes($value),
+                'jam' => $base->subHours($value),
+                'h', 'hari' => $base->subDays($value),
+                'mgg', 'minggu' => $base->subWeeks($value),
+                'bln', 'bulan' => $base->subDays($value * 30),
+                'thn', 'tahun' => $base->subDays($value * 365),
+                default => null,
+            };
+        }
+
+        return match ($unit) {
+            's', 'sec', 'secs', 'second', 'seconds' => $base->subSeconds($value),
+            'm', 'min', 'mins', 'minute', 'minutes' => $base->subMinutes($value),
+            'h', 'hr', 'hrs', 'hour', 'hours' => $base->subHours($value),
+            'd', 'day', 'days' => $base->subDays($value),
+            'w', 'wk', 'wks', 'week', 'weeks' => $base->subWeeks($value),
+            'mo', 'mos', 'month', 'months' => $base->subDays($value * 30),
+            'y', 'yr', 'yrs', 'year', 'years' => $base->subDays($value * 365),
+            default => null,
+        };
+    }
+
+    /**
+     * Ekstrak daftar video terbaru langsung dari ytInitialData HTML YouTube tanpa API key.
+     *
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function parseYouTubeInitialData(string $html, string $defaultSource, Collection $categories): ?array
+    {
+        $jsonRaw = null;
+        if (preg_match('/var\s+ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/i', $html, $match) === 1) {
+            $jsonRaw = $match[1];
+        } elseif (preg_match('/window\["ytInitialData"\]\s*=\s*(\{[\s\S]*?\});/i', $html, $match) === 1) {
+            $jsonRaw = $match[1];
+        }
+
+        if ($jsonRaw === null) {
+            return null;
+        }
+
+        $data = json_decode($jsonRaw, true);
+        if (! is_array($data)) {
+            return null;
+        }
+
+        $channelTitle = self::cleanText((string) ($data['metadata']['channelMetadataRenderer']['title'] ?? '')) ?: $defaultSource;
+        $seen = [];
+        $rawVideos = [];
+        $stack = [$data];
+
+        while ($stack !== [] && count($rawVideos) < 30) {
+            $node = array_pop($stack);
+            if (! is_array($node)) {
+                continue;
+            }
+
+            if (isset($node['lockupViewModel']) && is_array($node['lockupViewModel'])) {
+                $lv = $node['lockupViewModel'];
+                $vid = trim((string) ($lv['contentId'] ?? ''));
+                $ctype = (string) ($lv['contentType'] ?? '');
+                if ($ctype === 'LOCKUP_CONTENT_TYPE_VIDEO' && preg_match('/^[\w-]{11}$/', $vid) === 1 && ! isset($seen[$vid])) {
+                    $meta = $lv['metadata']['lockupMetadataViewModel'] ?? [];
+                    $title = trim((string) ($meta['title']['content'] ?? ''));
+                    $rows = $meta['metadata']['contentMetadataViewModel']['metadataRows'] ?? [];
+                    $ago = '';
+                    if (is_array($rows)) {
+                        foreach ($rows as $row) {
+                            $parts = $row['metadataParts'] ?? [];
+                            if (! is_array($parts)) {
+                                continue;
+                            }
+                            foreach ($parts as $part) {
+                                $text = trim((string) ($part['text']['content'] ?? ''));
+                                if ($text !== '' && preg_match('/\b(lalu|ago)\b/i', $text) === 1) {
+                                    $ago = $text;
+                                    break 2;
+                                }
+                            }
+                        }
+                    }
+
+                    if ($title !== '' && $ago !== '') {
+                        $seen[$vid] = true;
+                        $rawVideos[] = ['id' => $vid, 'title' => $title, 'ago' => $ago];
+                    }
+                }
+            }
+
+            if (isset($node['videoRenderer']) && is_array($node['videoRenderer'])) {
+                $vr = $node['videoRenderer'];
+                $vid = trim((string) ($vr['videoId'] ?? ''));
+                if (preg_match('/^[\w-]{11}$/', $vid) === 1 && ! isset($seen[$vid])) {
+                    $title = trim((string) ($vr['title']['runs'][0]['text'] ?? $vr['title']['simpleText'] ?? ''));
+                    $ago = trim((string) ($vr['publishedTimeText']['simpleText'] ?? ''));
+                    if ($title !== '' && $ago !== '') {
+                        $seen[$vid] = true;
+                        $rawVideos[] = ['id' => $vid, 'title' => $title, 'ago' => $ago];
+                    }
+                }
+            }
+
+            foreach ($node as $child) {
+                if (is_array($child)) {
+                    $stack[] = $child;
+                }
+            }
+        }
+
+        $cutoff = now()->subDays(self::MAX_SYNC_AGE_DAYS);
+        $collected = [];
+
+        foreach ($rawVideos as $video) {
+            $publishedAt = self::parseYouTubeRelativeDate($video['ago']);
+            if ($publishedAt === null) {
+                continue;
+            }
+
+            $videoUrl = "https://www.youtube.com/watch?v={$video['id']}";
+            $thumb = "https://i.ytimg.com/vi/{$video['id']}/hqdefault.jpg";
+
+            $item = $this->normalizeEntry(
+                $video['title'],
+                $videoUrl,
+                '',
+                $publishedAt->toIso8601String(),
+                $channelTitle,
+                $categories,
+                $cutoff,
+                $thumb,
+                $channelTitle
+            );
+
+            if ($item !== null) {
+                $collected[] = $item;
+            }
+        }
+
+        return $collected;
     }
 
     private function extractYouTubeFeedFromHtml(string $html): ?string
