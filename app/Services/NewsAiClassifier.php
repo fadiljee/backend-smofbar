@@ -62,7 +62,7 @@ class NewsAiClassifier
         $this->enabled = $enabled ?? (bool) ($config['enabled'] ?? true);
         $this->provider = strtolower(trim((string) ($provider ?? ($config['provider'] ?? 'gemini')))) ?: 'gemini';
         $this->apiKey = trim((string) ($apiKey ?? ($config['api_key'] ?? '')));
-        $this->model = trim((string) ($model ?? ($config['model'] ?? 'gemini-2.5-flash-lite'))) ?: 'gemini-2.5-flash-lite';
+        $this->model = trim((string) ($model ?? ($config['model'] ?? 'gemini-3.5-flash-lite'))) ?: 'gemini-3.5-flash-lite';
         $this->baseUrl = rtrim(trim((string) ($baseUrl ?? ($config['base_url'] ?? ''))), '/');
         $this->timeout = max(3, min((int) ($timeout ?? ($config['timeout'] ?? 15)), 45));
         $this->batchSize = max(1, min((int) ($batchSize ?? ($config['batch_size'] ?? 20)), 30));
@@ -266,7 +266,8 @@ class NewsAiClassifier
                     return null;
                 }
 
-                $rawText = (string) ($response->json('candidates.0.content.parts.0.text') ?? '');
+                $parts = $response->json('candidates.0.content.parts');
+                $rawText = is_array($parts) ? $this->extractGeminiResponseText($parts) : '';
             }
 
             return $this->decodeDecisions($rawText);
@@ -278,6 +279,29 @@ class NewsAiClassifier
 
             return null;
         }
+    }
+
+    /**
+     * @param  array<int, mixed>  $parts
+     */
+    private function extractGeminiResponseText(array $parts): string
+    {
+        $fallback = '';
+        foreach ($parts as $part) {
+            if (! is_array($part) || ! isset($part['text']) || ! is_string($part['text'])) {
+                continue;
+            }
+            if ($fallback === '') {
+                $fallback = $part['text'];
+            }
+            if (($part['thought'] ?? false) === true) {
+                continue;
+            }
+
+            return $part['text'];
+        }
+
+        return $fallback;
     }
 
     /**

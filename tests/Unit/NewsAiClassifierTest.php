@@ -69,6 +69,10 @@ class NewsAiClassifierTest extends TestCase
                         'content' => [
                             'parts' => [
                                 [
+                                    'thought' => true,
+                                    'text' => 'internal reasoning',
+                                ],
+                                [
                                     'text' => json_encode([
                                         'decisions' => [
                                             [
@@ -106,7 +110,7 @@ class NewsAiClassifierTest extends TestCase
             enabled: true,
             provider: 'gemini',
             apiKey: 'secret-gemini-key',
-            model: 'gemini-2.5-flash-lite',
+            model: 'gemini-3.5-flash-lite',
             batchSize: 10
         );
 
