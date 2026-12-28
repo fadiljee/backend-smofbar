@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\NewsFetcher;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -438,5 +439,99 @@ XML;
 
         Http::assertNotSent(static fn ($req) => str_contains($req->url(), 'antaranews.com'));
         Http::assertNotSent(static fn ($req) => str_contains($req->url(), 'news.google.com'));
+    }
+
+    public function test_youtube_data_api_v3_fetches_handle_videos_with_header_key(): void
+    {
+        Http::preventStrayRequests();
+        $categories = collect(['ekonomi' => 1, 'umum' => 7]);
+        $freshIso = now()->subDays(1)->toIso8601String();
+
+        Http::fake([
+            'https://www.googleapis.com/youtube/v3/channels*' => Http::response([
+                'items' => [
+                    [
+                        'snippet' => ['title' => 'BPS Kabupaten Bangka Barat'],
+                        'contentDetails' => [
+                            'relatedPlaylists' => ['uploads' => 'UUGAZVY1p74KlQbs1L1KhGtg'],
+                        ],
+                    ],
+                ],
+            ], 200),
+            'https://www.googleapis.com/youtube/v3/playlistItems*' => Http::response([
+                'items' => [
+                    [
+                        'snippet' => [
+                            'title' => 'Rilis Berita Resmi Statistik Inflasi Bulanan',
+                            'description' => 'Paparan perkembangan indeks harga konsumen dan inflasi daerah.',
+                            'channelTitle' => 'BPS Kabupaten Bangka Barat',
+                            'publishedAt' => $freshIso,
+                            'resourceId' => ['videoId' => 'vid12345'],
+                            'thumbnails' => [
+                                'high' => ['url' => 'https://i.ytimg.com/vi/vid12345/hqdefault.jpg'],
+                            ],
+                        ],
+                    ],
+                    [
+                        'snippet' => [
+                            'title' => 'Private video',
+                            'resourceId' => ['videoId' => 'priv999'],
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $fetcher = new NewsFetcher(static fn (): bool => true, 'secret-yt-key');
+        $result = $fetcher->fetchSingleSource('YouTube BPS', 'https://www.youtube.com/@bpskabupatenbangkabarat7352', $categories);
+
+        $this->assertSame('ok', $result['status']);
+        $this->assertCount(1, $result['items']);
+        $this->assertSame('Bangka Barat', $result['items'][0]['region']);
+        $this->assertSame($categories['ekonomi'], $result['items'][0]['category_id']);
+        $this->assertSame('https://www.youtube.com/watch?v=vid12345', $result['items'][0]['url']);
+        $this->assertSame('https://i.ytimg.com/vi/vid12345/hqdefault.jpg', $result['items'][0]['image_url']);
+
+        Http::assertSent(static function (Request $req): bool {
+            return $req->hasHeader('X-Goog-Api-Key', 'secret-yt-key')
+                && ! str_contains($req->url(), 'secret-yt-key');
+        });
+    }
+
+    public function test_youtube_api_falls_back_to_atom_and_hints_on_503_without_key(): void
+    {
+        Http::preventStrayRequests();
+        $categories = collect(['ekonomi' => 1, 'umum' => 7]);
+        $freshIso = now()->subDays(1)->toIso8601String();
+
+        $ytAtom = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+  <entry>
+    <title>Rilis Ekonomi Bangka Barat</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=fallback1" />
+    <published>{$freshIso}</published>
+    <author><name>BPS Babar</name></author>
+  </entry>
+</feed>
+XML;
+
+        Http::fake([
+            'https://www.googleapis.com/youtube/v3/channels*' => Http::response(['error' => 'quota'], 403),
+            'https://www.youtube.com/@bpsbabar' => Http::response('<script>{"externalId":"UC1234567890abcdef"}</script>', 200),
+            'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890abcdef' => Http::response($ytAtom, 200),
+            'https://www.youtube.com/feeds/videos.xml?channel_id=UC503test123456' => Http::response('Service Unavailable', 503),
+        ]);
+
+        $fetcherWithKey = new NewsFetcher(static fn (): bool => true, 'secret-yt-key');
+        $fallbackResult = $fetcherWithKey->fetchSingleSource('YouTube BPS', 'https://www.youtube.com/@bpsbabar', $categories);
+        $this->assertSame('ok', $fallbackResult['status']);
+        $this->assertCount(1, $fallbackResult['items']);
+        $this->assertSame('https://www.youtube.com/watch?v=fallback1', $fallbackResult['items'][0]['url']);
+
+        $fetcherNoKey = new NewsFetcher(static fn (): bool => true, '');
+        $hintResult = $fetcherNoKey->fetchSingleSource('YouTube Test', 'https://www.youtube.com/feeds/videos.xml?channel_id=UC503test123456', $categories);
+        $this->assertSame('failed', $hintResult['status']);
+        $this->assertStringContainsString('YOUTUBE_API_KEY', (string) $hintResult['error']);
     }
 }

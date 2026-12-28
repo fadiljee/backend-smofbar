@@ -9,6 +9,7 @@ use DOMDocument;
 use DOMXPath;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use SimpleXMLElement;
 
@@ -256,6 +257,13 @@ class NewsFetcher
         'RRI Sungailiat (Kesehatan)' => 'https://rri.co.id/sungailiat/kesehatan/sitemap_news.xml',
         'Suara Bangka' => 'https://www.suarabangka.com/feed/',
         'Negeri Laskar Pelangi' => 'https://negerilaskarpelangi.com/feed/',
+        'ANTARA Babel (Bangka Barat)' => 'https://babel.antaranews.com/rss/bangka-barat.xml',
+        'Babel Review' => 'https://babelreview.co.id/feed/',
+        'Fakta Berita Babel' => 'https://faktaberita.co.id/feed/',
+        'Kilas Babel' => 'https://kilasbabel.com/feed/',
+        'Detik Babel' => 'https://detikbabel.com/feed/',
+        'Bangka Terkini' => 'https://bangkaterkini.id/feed/',
+        'iNews Babel (News Sitemap)' => 'https://babel.inews.id/sitemap.xml',
         'Mongabay Bangka Belitung' => 'https://mongabay.co.id/location/bangka-belitung/feed/',
     ];
 
@@ -476,11 +484,23 @@ class NewsFetcher
      */
     private \Closure $urlValidator;
 
-    public function __construct(?callable $urlValidator = null)
+    private ?string $youtubeApiKey;
+
+    public function __construct(?callable $urlValidator = null, ?string $youtubeApiKey = null)
     {
         $this->urlValidator = $urlValidator !== null
             ? \Closure::fromCallable($urlValidator)
             : \Closure::fromCallable([self::class, 'isSafePublicUrl']);
+        $this->youtubeApiKey = $youtubeApiKey;
+    }
+
+    private function youtubeApiKey(): string
+    {
+        if ($this->youtubeApiKey !== null) {
+            return trim($this->youtubeApiKey);
+        }
+
+        return trim((string) config('services.youtube.api_key', ''));
     }
 
     /**
@@ -891,13 +911,25 @@ class NewsFetcher
                 return $this->fetchTelegramChannel($telegramChannel, $defaultSource, $categories);
             }
 
+            if ($this->isYouTubeHost($rawUrl) && $this->youtubeApiKey() !== '') {
+                $ytApiResult = $this->fetchYouTubeViaApi($rawUrl, $defaultSource, $categories);
+                if ($ytApiResult !== null) {
+                    return $ytApiResult;
+                }
+            }
+
             $targetUrl = $this->resolveFeedUrl($rawUrl);
             $resp = $this->safeGet($targetUrl);
 
             if (! $resp['ok']) {
+                $errorMsg = $resp['error'] ?? 'Gagal mengakses sumber.';
+                if ($resp['status'] === 503 && $this->isYouTubeHost($targetUrl) && $this->youtubeApiKey() === '') {
+                    $errorMsg = 'YouTube RSS gagal (HTTP 503). Atur YOUTUBE_API_KEY di .env untuk memakai YouTube Data API v3.';
+                }
+
                 return [
                     'status' => 'failed',
-                    'error' => $resp['error'] ?? 'Gagal mengakses sumber.',
+                    'error' => $errorMsg,
                     'resolved_url' => $resp['url'],
                     'items' => [],
                 ];
@@ -946,9 +978,13 @@ class NewsFetcher
                 $ytFeedUrl = $this->extractYouTubeFeedFromHtml($body) ?? $this->buildGoogleNewsSiteFeed($rawUrl);
                 $ytResp = $this->safeGet($ytFeedUrl);
                 if (! $ytResp['ok']) {
+                    $errorMsg = ($ytResp['status'] === 503 && $this->youtubeApiKey() === '')
+                        ? 'YouTube RSS gagal (HTTP 503). Atur YOUTUBE_API_KEY di .env untuk memakai YouTube Data API v3.'
+                        : 'YouTube feed gagal: '.($ytResp['error'] ?? 'HTTP error');
+
                     return [
                         'status' => 'failed',
-                        'error' => 'YouTube feed gagal: '.($ytResp['error'] ?? 'HTTP error'),
+                        'error' => $errorMsg,
                         'resolved_url' => $ytResp['url'],
                         'items' => [],
                     ];
@@ -1682,6 +1718,146 @@ class NewsFetcher
         $host = strtolower(preg_replace('/^www\./', '', (string) parse_url($url, PHP_URL_HOST)));
 
         return $host === 'youtube.com' || $host === 'm.youtube.com';
+    }
+
+    /**
+     * Ambil daftar video terbaru kanal YouTube lewat YouTube Data API v3 (1-2 unit kuota).
+     * Mengembalikan null jika URL tidak dikenali atau API gagal agar bisa fallback ke Atom RSS.
+     *
+     * @return array{status: string, error: ?string, resolved_url: string, items: array<int, array<string, mixed>>}|null
+     */
+    private function fetchYouTubeViaApi(string $rawUrl, string $defaultSource, Collection $categories): ?array
+    {
+        $apiKey = $this->youtubeApiKey();
+        if ($apiKey === '') {
+            return null;
+        }
+
+        $parts = parse_url($rawUrl);
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+        parse_str((string) ($parts['query'] ?? ''), $queryParams);
+
+        $channelId = null;
+        $handle = null;
+
+        if (isset($queryParams['channel_id']) && preg_match('/^UC[\w-]+$/', (string) $queryParams['channel_id']) === 1) {
+            $channelId = (string) $queryParams['channel_id'];
+        } elseif (preg_match('#^channel/(UC[\w-]+)#', $path, $match) === 1) {
+            $channelId = $match[1];
+        } elseif (preg_match('#^@([\w.-]+)#', $path, $match) === 1) {
+            $handle = $match[1];
+        } else {
+            return null;
+        }
+
+        $uploadsPlaylistId = null;
+        $channelTitle = $defaultSource;
+
+        try {
+            $client = Http::connectTimeout(4)
+                ->timeout(8)
+                ->withHeaders(['X-Goog-Api-Key' => $apiKey]);
+
+            if ($handle !== null) {
+                $chResp = $client->get('https://www.googleapis.com/youtube/v3/channels', [
+                    'part' => 'contentDetails,snippet',
+                    'forHandle' => $handle,
+                ]);
+
+                if (! $chResp->successful()) {
+                    Log::warning('YouTube Data API v3 fallback to Atom RSS', [
+                        'step' => 'channels',
+                        'status' => $chResp->status(),
+                    ]);
+
+                    return null;
+                }
+
+                $uploadsPlaylistId = trim((string) ($chResp->json('items.0.contentDetails.relatedPlaylists.uploads') ?? ''));
+                $apiTitle = self::cleanText((string) ($chResp->json('items.0.snippet.title') ?? ''));
+                if ($apiTitle !== '') {
+                    $channelTitle = $apiTitle;
+                }
+            } elseif ($channelId !== null && str_starts_with($channelId, 'UC')) {
+                $uploadsPlaylistId = 'UU'.substr($channelId, 2);
+            }
+
+            if ($uploadsPlaylistId === '') {
+                return null;
+            }
+
+            $plResp = $client->get('https://www.googleapis.com/youtube/v3/playlistItems', [
+                'part' => 'snippet',
+                'playlistId' => $uploadsPlaylistId,
+                'maxResults' => 15,
+            ]);
+
+            if (! $plResp->successful()) {
+                Log::warning('YouTube Data API v3 fallback to Atom RSS', [
+                    'step' => 'playlistItems',
+                    'status' => $plResp->status(),
+                ]);
+
+                return null;
+            }
+
+            $cutoff = now()->subDays(self::MAX_SYNC_AGE_DAYS);
+            $collected = [];
+            $apiItems = $plResp->json('items');
+
+            if (is_array($apiItems)) {
+                foreach ($apiItems as $entry) {
+                    $snippet = is_array($entry['snippet'] ?? null) ? $entry['snippet'] : [];
+                    $videoId = trim((string) ($snippet['resourceId']['videoId'] ?? ''));
+                    $rawTitle = (string) ($snippet['title'] ?? '');
+                    $titleLower = Str::lower(trim($rawTitle));
+
+                    if ($videoId === '' || in_array($titleLower, ['private video', 'deleted video'], true)) {
+                        continue;
+                    }
+
+                    $itemChannelTitle = self::cleanText((string) ($snippet['channelTitle'] ?? $channelTitle)) ?: $channelTitle;
+                    $desc = (string) ($snippet['description'] ?? '');
+                    $publishedAt = trim((string) ($snippet['publishedAt'] ?? ''));
+                    $thumb = (string) (
+                        $snippet['thumbnails']['high']['url']
+                        ?? $snippet['thumbnails']['medium']['url']
+                        ?? $snippet['thumbnails']['default']['url']
+                        ?? ''
+                    );
+
+                    $videoUrl = "https://www.youtube.com/watch?v={$videoId}";
+                    $item = $this->normalizeEntry(
+                        $rawTitle,
+                        $videoUrl,
+                        $desc,
+                        $publishedAt,
+                        $itemChannelTitle,
+                        $categories,
+                        $cutoff,
+                        $thumb !== '' ? $thumb : null,
+                        $itemChannelTitle
+                    );
+
+                    if ($item !== null) {
+                        $collected[] = $item;
+                    }
+                }
+            }
+
+            return [
+                'status' => count($collected) > 0 ? 'ok' : 'empty',
+                'error' => count($collected) > 0 ? null : 'Tidak ada video relevan Bangka Barat dalam '.self::MAX_SYNC_AGE_DAYS.' hari terakhir.',
+                'resolved_url' => $rawUrl,
+                'items' => $collected,
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('YouTube Data API v3 fallback to Atom RSS', [
+                'error' => mb_substr($e->getMessage(), 0, 180),
+            ]);
+
+            return null;
+        }
     }
 
     private function extractYouTubeFeedFromHtml(string $html): ?string
