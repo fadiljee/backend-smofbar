@@ -169,8 +169,8 @@ class NewsSourceSeeder extends Seeder
             [
                 'name' => 'YouTube BPS Bangka Barat',
                 'type' => 'social',
-                'is_active' => false,
-                'url' => 'https://www.youtube.com/@bpskabupatenbangkabarat7352',
+                'is_active' => true,
+                'url' => 'https://www.youtube.com/@bpskabupatenbangkabarat7352/streams',
             ],
             [
                 'name' => 'YouTube Diskominfo Bangka Barat',
@@ -181,26 +181,26 @@ class NewsSourceSeeder extends Seeder
             [
                 'name' => 'YouTube Diskominfo Babar Live',
                 'type' => 'social',
-                'is_active' => false,
-                'url' => 'https://www.youtube.com/@diskominfobabarlive',
+                'is_active' => true,
+                'url' => 'https://www.youtube.com/@diskominfobabarlive/streams',
             ],
             [
                 'name' => 'YouTube RRI Sungailiat',
                 'type' => 'social',
-                'is_active' => false,
-                'url' => 'https://www.youtube.com/@rri_sungailiat',
+                'is_active' => true,
+                'url' => 'https://www.youtube.com/@rri_sungailiat/videos',
             ],
             [
                 'name' => 'YouTube TVRI Bangka Belitung',
                 'type' => 'social',
-                'is_active' => false,
-                'url' => 'https://www.youtube.com/@TVRIBangkaBelitung',
+                'is_active' => true,
+                'url' => 'https://www.youtube.com/@TVRIBangkaBelitung/videos',
             ],
             [
                 'name' => 'YouTube Bangkapos Official',
                 'type' => 'social',
-                'is_active' => false,
-                'url' => 'https://www.youtube.com/@BangkaposOfficial',
+                'is_active' => true,
+                'url' => 'https://www.youtube.com/@BangkaposOfficial/videos',
             ],
             [
                 'name' => 'Facebook (Bangka Barat)',
