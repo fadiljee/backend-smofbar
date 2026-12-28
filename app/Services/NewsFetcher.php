@@ -185,6 +185,7 @@ class NewsFetcher
         'tewas mengenaskan',
         'penemuan kerangka',
         'kerangka manusia',
+        'tengkorak',
         'penemuan mayat',
         'penemuan jasad',
         'jasad bayi',
@@ -568,6 +569,12 @@ class NewsFetcher
     public static function cleanSummary(string $rawSummary, string $title, string $source = ''): ?string
     {
         $summary = self::cleanText($rawSummary);
+        if ($summary === '') {
+            return null;
+        }
+
+        $summary = trim((string) preg_replace('/(?:\s*(?:Selengkapnya|Baca\s+(?:selengkapnya|juga)|Read\s+more))?\s*\bThe\s+post\s+[\s\S]*$/iu', '', $summary));
+        $summary = trim((string) preg_replace('/(?:\s*(?:\[\.\.\.\]|\[\x{2026}\]|Selengkapnya\.?|Baca\s+selengkapnya\.?|Read\s+more\.?))+$/iu', '', $summary));
         if ($summary === '') {
             return null;
         }

@@ -197,9 +197,19 @@ XML;
         $this->assertFalse(NewsFetcher::isTopicOrIndexUrl('https://news.google.com/rss/articles/CBMiTest'));
 
         $this->assertTrue(NewsFetcher::isCrimeNews('Penemuan Kerangka di Bangka Barat'));
+        $this->assertTrue(NewsFetcher::isCrimeNews('Tengkorak Misterius di Kebun Sawit Bangka Barat'));
         $this->assertTrue(NewsFetcher::isCrimeNews('Dua Orang Diamankan dalam Kasus Kematian di Kebun Sawit'));
         $this->assertTrue(NewsFetcher::isCrimeNews('Propam Cek Kesiapan Personel Posyan Tanjung Kalian'));
         $this->assertFalse(NewsFetcher::isCrimeNews('BPS Bangka Barat rilis data kemiskinan dan kesehatan'));
+
+        $this->assertSame(
+            'BANGKA BARAT - PT TIMAH menyalurkan bantuan sosial',
+            NewsFetcher::cleanSummary(
+                'BANGKA BARAT - PT TIMAH menyalurkan bantuan sosial Selengkapnya The post PT TIMAH Dukung Perayaan appeared first on Suara Bangka.',
+                'PT TIMAH Dukung Perayaan',
+                'Suara Bangka'
+            )
+        );
     }
 
     public function test_resolves_sitemapindex_extracts_images_and_uses_news_keywords(): void
