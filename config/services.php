@@ -49,4 +49,8 @@ return [
         'batch_size' => (int) env('NEWS_AI_BATCH_SIZE', 20),
     ],
 
+    'youtube' => [
+        'api_key' => env('YOUTUBE_API_KEY'),
+    ],
+
 ];
