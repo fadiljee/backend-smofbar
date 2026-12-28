@@ -9,6 +9,76 @@ use Carbon\Carbon;
 class NewsPersister
 {
     /**
+     * Saring item yang benar-benar baru sebelum pengayaan HTML / klasifikasi AI
+     * agar tidak membuang kuota request pada berita duplikat atau tidak valid.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    public function filterNewItems(array $items, int $maxAgeDays = 30): array
+    {
+        $now = now();
+        $maxAgeCutoff = $now->copy()->subDays(max(1, $maxAgeDays));
+
+        $seenUrlHashes = [];
+        $seenTitleHashes = [];
+        $candidates = [];
+
+        foreach ($items as $item) {
+            $title = NewsFetcher::cleanText((string) ($item['title'] ?? ''));
+            $rawUrl = trim((string) ($item['url'] ?? ''));
+
+            if ($title === '' || $rawUrl === '' || NewsFetcher::isNoiseTitle($title) || NewsFetcher::isTopicOrIndexUrl($rawUrl)) {
+                continue;
+            }
+
+            $summary = isset($item['summary']) ? NewsFetcher::cleanText((string) $item['summary']) : '';
+            if (NewsFetcher::isCrimeNews($title.' '.$summary)) {
+                continue;
+            }
+
+            $publishedAt = $this->parsePublishedAt($item['published_at'] ?? null, $now);
+            if ($publishedAt->lt($maxAgeCutoff)) {
+                continue;
+            }
+
+            $url = NewsFetcher::normalizeUrl($rawUrl);
+            $urlHash = hash('sha256', $url);
+            $titleHash = NewsFetcher::computeTitleHash($title);
+
+            if (isset($seenUrlHashes[$urlHash]) || isset($seenTitleHashes[$titleHash])) {
+                continue;
+            }
+
+            $seenUrlHashes[$urlHash] = true;
+            $seenTitleHashes[$titleHash] = true;
+
+            $candidates[] = [
+                'url_hash' => $urlHash,
+                'title_hash' => $titleHash,
+                'item' => $item,
+            ];
+        }
+
+        if ($candidates === []) {
+            return [];
+        }
+
+        $existingUrlHashes = $this->findExistingHashes('url_hash', array_column($candidates, 'url_hash'));
+        $existingTitleHashes = $this->findExistingHashes('title_hash', array_column($candidates, 'title_hash'));
+
+        $fresh = [];
+        foreach ($candidates as $candidate) {
+            if (isset($existingUrlHashes[$candidate['url_hash']]) || isset($existingTitleHashes[$candidate['title_hash']])) {
+                continue;
+            }
+            $fresh[] = $candidate['item'];
+        }
+
+        return $fresh;
+    }
+
+    /**
      * Simpan berita dengan deduplikasi lintas tabel (news + news_archives)
      * dan pemisahan otomatis berita aktif vs arsip berdasarkan umur.
      *
@@ -30,7 +100,7 @@ class NewsPersister
             $title = NewsFetcher::cleanText((string) ($item['title'] ?? ''));
             $rawUrl = trim((string) ($item['url'] ?? ''));
 
-            if ($title === '' || $rawUrl === '') {
+            if ($title === '' || $rawUrl === '' || NewsFetcher::isNoiseTitle($title) || NewsFetcher::isTopicOrIndexUrl($rawUrl)) {
                 $skipped++;
 
                 continue;

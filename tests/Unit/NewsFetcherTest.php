@@ -181,4 +181,252 @@ XML;
         $this->assertSame('Mentok', $tgResult['items'][0]['region']);
         $this->assertSame('https://t.me/infobabar/42', $tgResult['items'][0]['url']);
     }
+
+    public function test_filters_topic_pages_and_subtle_incident_keywords(): void
+    {
+        $this->assertTrue(NewsFetcher::isNoiseTitle('Berita dan Informasi banjir bangka barat Terkini dan Terbaru Hari Ini'));
+        $this->assertTrue(NewsFetcher::isNoiseTitle('Kumpulan Berita Ekonomi Bangka Barat'));
+        $this->assertTrue(NewsFetcher::isNoiseTitle('Topik: Pelabuhan Mentok'));
+        $this->assertFalse(NewsFetcher::isNoiseTitle('Pelabuhan Tanjung Kalian Tambah Trip Harian'));
+
+        $this->assertTrue(NewsFetcher::isTopicOrIndexUrl('https://portal.example/tag/bangka-barat'));
+        $this->assertTrue(NewsFetcher::isTopicOrIndexUrl('https://portal.example/topik/banjir'));
+        $this->assertTrue(NewsFetcher::isTopicOrIndexUrl('https://portal.example/kategori/ekonomi'));
+        $this->assertTrue(NewsFetcher::isTopicOrIndexUrl('https://portal.example/'));
+        $this->assertFalse(NewsFetcher::isTopicOrIndexUrl('https://portal.example/lokal/1234/inflasi-babar'));
+        $this->assertFalse(NewsFetcher::isTopicOrIndexUrl('https://news.google.com/rss/articles/CBMiTest'));
+
+        $this->assertTrue(NewsFetcher::isCrimeNews('Penemuan Kerangka di Bangka Barat'));
+        $this->assertTrue(NewsFetcher::isCrimeNews('Dua Orang Diamankan dalam Kasus Kematian di Kebun Sawit'));
+        $this->assertTrue(NewsFetcher::isCrimeNews('Propam Cek Kesiapan Personel Posyan Tanjung Kalian'));
+        $this->assertFalse(NewsFetcher::isCrimeNews('BPS Bangka Barat rilis data kemiskinan dan kesehatan'));
+    }
+
+    public function test_resolves_sitemapindex_extracts_images_and_uses_news_keywords(): void
+    {
+        Http::preventStrayRequests();
+        $categories = collect([
+            'ekonomi' => 1,
+            'pertanian' => 2,
+            'umum' => 7,
+        ]);
+
+        $freshDate = now()->subDays(1)->toRfc2822String();
+        $freshIso = now()->subHours(6)->toIso8601String();
+
+        $sitemapIndex = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>https://wow.example/sitemap-web.xml</loc></sitemap>
+  <sitemap><loc>https://wow.example/sitemap-news.xml</loc></sitemap>
+</sitemapindex>
+XML;
+
+        $newsSitemap = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://wow.example/lokal/100/harga-lada-naik</loc>
+    <news:news>
+      <news:publication><news:name>Wow Babel</news:name></news:publication>
+      <news:publication_date>{$freshIso}</news:publication_date>
+      <news:title>Harga Lada Putih Petani Naik Tajam Jelang Akhir Tahun</news:title>
+      <news:keywords>Bangka Barat, lada, petani</news:keywords>
+    </news:news>
+    <image:image><image:loc>https://cdn.wow.example/lada.jpg</image:loc></image:image>
+  </url>
+  <url>
+    <loc>https://wow.example/tag/bangka-barat</loc>
+    <news:news>
+      <news:publication><news:name>Wow Babel</news:name></news:publication>
+      <news:publication_date>{$freshIso}</news:publication_date>
+      <news:title>Harga Komoditas Bangka Barat Terbaru</news:title>
+    </news:news>
+  </url>
+</urlset>
+XML;
+
+        $rssWithMedia = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+  <item>
+    <title>UMKM Bangka Barat Tembus Pasar Ekspor</title>
+    <link>https://media.example/ekonomi/umkm-ekspor</link>
+    <pubDate>{$freshDate}</pubDate>
+    <description>Produk UMKM Bangka Barat mulai dikirim ke berbagai kota besar.</description>
+    <media:content url="https://cdn.media.example/umkm.webp" medium="image" type="image/webp" />
+  </item>
+  <item>
+    <title>Nelayan Parittiga Gelar Pasar Ikan Murah</title>
+    <link>https://media.example/ekonomi/pasar-ikan</link>
+    <pubDate>{$freshDate}</pubDate>
+    <description>Warga antusias belanja ikan segar hasil tangkapan lokal.</description>
+    <enclosure url="https://cdn.media.example/ikan.jpg" type="image/jpeg" length="12345" />
+  </item>
+</channel></rss>
+XML;
+
+        $ytAtom = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+  <entry>
+    <title>Pertumbuhan Ekonomi Bangka Barat Triwulan III</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=xyz987" />
+    <published>{$freshIso}</published>
+    <author><name>BPS Babar</name></author>
+    <media:group>
+      <media:description>Rilis resmi ekonomi Kabupaten Bangka Barat.</media:description>
+      <media:thumbnail url="https://i.ytimg.com/vi/xyz987/hqdefault.jpg" />
+    </media:group>
+  </entry>
+</feed>
+XML;
+
+        Http::fake([
+            'https://wow.example/sitemap.xml' => Http::response($sitemapIndex, 200),
+            'https://wow.example/sitemap-news.xml' => Http::response($newsSitemap, 200),
+            'https://media.example/feed/' => Http::response($rssWithMedia, 200),
+            'https://www.youtube.com/feeds/videos.xml?channel_id=UCabcdef123456' => Http::response($ytAtom, 200),
+        ]);
+
+        $fetcher = new NewsFetcher(static fn (): bool => true);
+
+        $smResult = $fetcher->fetchSingleSource('Wow Babel', 'https://wow.example/sitemap.xml', $categories);
+        $this->assertSame('ok', $smResult['status']);
+        $this->assertCount(1, $smResult['items']);
+        $this->assertSame('Bangka Barat', $smResult['items'][0]['region']);
+        $this->assertSame($categories['pertanian'], $smResult['items'][0]['category_id']);
+        $this->assertSame('https://cdn.wow.example/lada.jpg', $smResult['items'][0]['image_url']);
+        $this->assertNull($smResult['items'][0]['summary']);
+
+        $rssResult = $fetcher->fetchSingleSource('Media Test', 'https://media.example/feed/', $categories);
+        $this->assertCount(2, $rssResult['items']);
+        $this->assertSame('https://cdn.media.example/umkm.webp', $rssResult['items'][0]['image_url']);
+        $this->assertSame('https://cdn.media.example/ikan.jpg', $rssResult['items'][1]['image_url']);
+
+        $ytResult = $fetcher->fetchSingleSource('YouTube BPS', 'https://www.youtube.com/feeds/videos.xml?channel_id=UCabcdef123456', $categories);
+        $this->assertCount(1, $ytResult['items']);
+        $this->assertSame('https://i.ytimg.com/vi/xyz987/hqdefault.jpg', $ytResult['items'][0]['image_url']);
+    }
+
+    public function test_enrich_items_extracts_json_ld_opengraph_drops_collection_crime_and_skips_antara(): void
+    {
+        Http::preventStrayRequests();
+        $categories = collect([
+            'ekonomi' => 1,
+            'kesehatan' => 8,
+            'umum' => 7,
+        ]);
+
+        $jsonLdHtml = '<html><head><script type="application/ld+json">'
+            .json_encode([
+                '@context' => 'https://schema.org',
+                '@type' => 'NewsArticle',
+                'description' => 'Puskesmas Mentok memperluas layanan imunisasi dan gizi balita untuk menekan angka stunting di wilayah pesisir.',
+                'image' => ['@type' => 'ImageObject', 'url' => 'https://cdn.rri.example/stunting.webp'],
+            ])
+            .'</script></head><body></body></html>';
+
+        $ogHtml = '<html><head>'
+            .'<meta property="og:description" content="Arus logistik barang di Bangka Barat berjalan lancar sepanjang akhir pekan." />'
+            .'<meta property="og:image" content="https://cdn.portal.example/logistik.jpg" />'
+            .'</head><body></body></html>';
+
+        $collectionHtml = '<html><head><script type="application/ld+json">'
+            .json_encode([
+                '@context' => 'https://schema.org',
+                '@type' => 'CollectionPage',
+                'name' => 'Indeks Berita',
+            ])
+            .'</script></head><body></body></html>';
+
+        $crimeRevealedHtml = '<html><head><meta property="og:description" content="Polres menetapkan dua tersangka kasus pencurian di Bangka Barat." /></head></html>';
+
+        Http::fake([
+            'https://rri.example/berita/10' => Http::response($jsonLdHtml, 200),
+            'https://portal.example/berita/20' => Http::response($ogHtml, 200),
+            'https://portal.example/berita/30' => Http::response($collectionHtml, 200),
+            'https://portal.example/berita/40' => Http::response($crimeRevealedHtml, 200),
+        ]);
+
+        $items = [
+            [
+                'category_id' => $categories['umum'],
+                'title' => 'Program Layanan Warga Mentok Diperluas',
+                'url' => 'https://rri.example/berita/10',
+                'source' => 'RRI',
+                'region' => 'Mentok',
+                'summary' => null,
+                'image_url' => null,
+            ],
+            [
+                'category_id' => $categories['ekonomi'],
+                'title' => 'Kegiatan Distribusi Barang di Bangka Barat',
+                'url' => 'https://portal.example/berita/20',
+                'source' => 'Portal',
+                'region' => 'Bangka Barat',
+                'summary' => null,
+                'image_url' => null,
+            ],
+            [
+                'category_id' => $categories['umum'],
+                'title' => 'Sorotan Peristiwa Bangka Barat Pekan Ini',
+                'url' => 'https://portal.example/berita/30',
+                'source' => 'Portal',
+                'region' => 'Bangka Barat',
+                'summary' => null,
+                'image_url' => null,
+            ],
+            [
+                'category_id' => $categories['umum'],
+                'title' => 'Perkembangan Kasus Warga di Bangka Barat',
+                'url' => 'https://portal.example/berita/40',
+                'source' => 'Portal',
+                'region' => 'Bangka Barat',
+                'summary' => null,
+                'image_url' => null,
+            ],
+            [
+                'category_id' => $categories['ekonomi'],
+                'title' => 'ANTARA Inflasi Bangka Barat Terkendali',
+                'url' => 'https://babel.antaranews.com/berita/999/inflasi-babar',
+                'source' => 'ANTARA Babel',
+                'region' => 'Bangka Barat',
+                'summary' => null,
+                'image_url' => null,
+            ],
+            [
+                'category_id' => $categories['ekonomi'],
+                'title' => 'Google News Ekonomi Bangka Barat',
+                'url' => 'https://news.google.com/rss/articles/CBMiAbc123',
+                'source' => 'Google News',
+                'region' => 'Bangka Barat',
+                'summary' => null,
+                'image_url' => null,
+            ],
+        ];
+
+        $fetcher = new NewsFetcher(static fn (): bool => true);
+        $enriched = $fetcher->enrichItems($items, $categories, 10);
+
+        $this->assertCount(4, $enriched);
+
+        // JSON-LD extracted & category upgraded from umum -> kesehatan
+        $this->assertSame($categories['kesehatan'], $enriched[0]['category_id']);
+        $this->assertStringContainsString('imunisasi', (string) $enriched[0]['summary']);
+        $this->assertSame('https://cdn.rri.example/stunting.webp', $enriched[0]['image_url']);
+
+        // OpenGraph fallback extracted
+        $this->assertStringContainsString('logistik', (string) $enriched[1]['summary']);
+        $this->assertSame('https://cdn.portal.example/logistik.jpg', $enriched[1]['image_url']);
+
+        // CollectionPage & crime-revealed items dropped; ANTARA & Google News kept untouched
+        $this->assertSame('https://babel.antaranews.com/berita/999/inflasi-babar', $enriched[2]['url']);
+        $this->assertSame('https://news.google.com/rss/articles/CBMiAbc123', $enriched[3]['url']);
+
+        Http::assertNotSent(static fn ($req) => str_contains($req->url(), 'antaranews.com'));
+        Http::assertNotSent(static fn ($req) => str_contains($req->url(), 'news.google.com'));
+    }
 }

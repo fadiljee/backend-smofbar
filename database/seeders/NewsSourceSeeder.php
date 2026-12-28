@@ -47,6 +47,48 @@ class NewsSourceSeeder extends Seeder
                 'url' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(site:bangka.tribunnews.com+OR+site:belitung.tribunnews.com+OR+site:rri.co.id+OR+site:babelpos.id+OR+site:metrotvnews.com+OR+site:liputan6.com+OR+site:inews.id)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
             ],
             [
+                'name' => 'Wow Babel (News Sitemap)',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://www.wowbabel.com/sitemap-news.xml',
+            ],
+            [
+                'name' => 'RRI Sungailiat (Regional)',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://rri.co.id/sungailiat/regional/sitemap_news.xml',
+            ],
+            [
+                'name' => 'RRI Sungailiat (Info Pemda)',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://rri.co.id/sungailiat/info-pemda/sitemap_news.xml',
+            ],
+            [
+                'name' => 'RRI Sungailiat (Bisnis & Ekonomi)',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://rri.co.id/sungailiat/bisnis/sitemap_news.xml',
+            ],
+            [
+                'name' => 'RRI Sungailiat (Kesehatan)',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://rri.co.id/sungailiat/kesehatan/sitemap_news.xml',
+            ],
+            [
+                'name' => 'Suara Bangka',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://www.suarabangka.com/feed/',
+            ],
+            [
+                'name' => 'Negeri Laskar Pelangi',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://negerilaskarpelangi.com/feed/',
+            ],
+            [
                 'name' => 'ANTARA Babel',
                 'type' => 'rss',
                 'is_active' => true,
