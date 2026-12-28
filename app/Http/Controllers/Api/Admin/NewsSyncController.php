@@ -135,6 +135,18 @@ class NewsSyncController extends Controller
     }
 
     /**
+     * Uji koneksi API key dan model AI Lapis 2 dari panel Admin.
+     */
+    public function testAi(Request $request, NewsAiClassifier $aiClassifier): JsonResponse
+    {
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
+
+        return response()->json([
+            'data' => $aiClassifier->testConnection(),
+        ]);
+    }
+
+    /**
      * Kirim daftar sumber aktif ke worker sinkronisasi (autentikasi X-Sync-Token).
      */
     public function syncConfig(Request $request): JsonResponse

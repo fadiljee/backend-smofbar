@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -48,6 +49,8 @@ class NewsAiClassifier
 
     private int $batchSize;
 
+    private int $retryDelayMs;
+
     public function __construct(
         ?bool $enabled = null,
         ?string $provider = null,
@@ -55,7 +58,8 @@ class NewsAiClassifier
         ?string $model = null,
         ?string $baseUrl = null,
         ?int $timeout = null,
-        ?int $batchSize = null
+        ?int $batchSize = null,
+        int $retryDelayMs = 1000
     ) {
         $config = config('services.news_ai', []);
 
@@ -66,6 +70,7 @@ class NewsAiClassifier
         $this->baseUrl = rtrim(trim((string) ($baseUrl ?? ($config['base_url'] ?? ''))), '/');
         $this->timeout = max(3, min((int) ($timeout ?? ($config['timeout'] ?? 15)), 45));
         $this->batchSize = max(1, min((int) ($batchSize ?? ($config['batch_size'] ?? 20)), 30));
+        $this->retryDelayMs = max(0, min($retryDelayMs, 5000));
     }
 
     public function isConfigured(): bool
@@ -195,90 +200,224 @@ class NewsAiClassifier
     }
 
     /**
+     * Uji koneksi API key dan model AI saat ini secara cepat.
+     *
+     * @return array{configured: bool, ok: bool, provider: string, model: string, latency_ms: int, status: ?int, message: string}
+     */
+    public function testConnection(): array
+    {
+        if (! $this->isConfigured()) {
+            return [
+                'configured' => false,
+                'ok' => false,
+                'provider' => $this->provider,
+                'model' => $this->model,
+                'latency_ms' => 0,
+                'status' => null,
+                'message' => 'API key AI belum dikonfigurasi (Mode Rule-Based V2).',
+            ];
+        }
+
+        $pingPrompt = 'Kembalikan HANYA objek JSON valid: {"decisions":[{"idx":0,"keep":true,"category":"ekonomi","region":"Mentok","summary":null}]}';
+        $startNs = hrtime(true);
+        $resp = $this->sendPrompt($pingPrompt);
+        $latencyMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
+
+        if ($resp['ok']) {
+            if ($this->decodeDecisions($resp['text']) !== null) {
+                return [
+                    'configured' => true,
+                    'ok' => true,
+                    'provider' => $this->provider,
+                    'model' => $this->model,
+                    'latency_ms' => $latencyMs,
+                    'status' => $resp['status'],
+                    'message' => "Koneksi AI ({$this->model}) berhasil ({$latencyMs} ms).",
+                ];
+            }
+
+            return [
+                'configured' => true,
+                'ok' => false,
+                'provider' => $this->provider,
+                'model' => $this->model,
+                'latency_ms' => $latencyMs,
+                'status' => $resp['status'],
+                'message' => 'Server AI merespons, tetapi format JSON tidak sesuai skema.',
+            ];
+        }
+
+        $status = $resp['status'];
+        $message = match ($status) {
+            401, 403 => 'API key AI tidak valid atau tidak memiliki izin.',
+            404 => "Model {$this->model} tidak ditemukan pada provider {$this->provider}.",
+            429 => 'Kuota atau rate limit API AI tercapai (HTTP 429).',
+            503 => 'Server AI sedang padat sementara (HTTP 503). Coba lagi beberapa detik.',
+            default => 'Gagal terhubung ke server AI (timeout atau jaringan).',
+        };
+
+        return [
+            'configured' => true,
+            'ok' => false,
+            'provider' => $this->provider,
+            'model' => $this->model,
+            'latency_ms' => $latencyMs,
+            'status' => $status,
+            'message' => $message,
+        ];
+    }
+
+    /**
      * @param  array<int, array<string, mixed>>  $payloadItems
      * @return array<int, mixed>|null
      */
     private function requestDecisions(array $payloadItems): ?array
     {
-        $prompt = $this->buildPrompt($payloadItems);
+        $resp = $this->sendPrompt($this->buildPrompt($payloadItems));
 
-        try {
-            if ($this->provider === 'openai') {
-                $base = $this->baseUrl !== '' ? $this->baseUrl : 'https://api.openai.com/v1';
-                $response = Http::connectTimeout(4)
-                    ->timeout($this->timeout)
-                    ->withToken($this->apiKey)
-                    ->post("{$base}/chat/completions", [
-                        'model' => $this->model,
-                        'temperature' => 0.1,
-                        'response_format' => ['type' => 'json_object'],
-                        'messages' => [
-                            [
-                                'role' => 'system',
-                                'content' => 'Anda adalah kurator berita BPS Kabupaten Bangka Barat. Jawab hanya dengan JSON valid tanpa penjelasan tambahan.',
-                            ],
-                            [
-                                'role' => 'user',
-                                'content' => $prompt,
-                            ],
-                        ],
-                    ]);
-
-                if (! $response->successful()) {
-                    Log::warning('NewsAiClassifier fallback to Rule-Based V2', [
-                        'provider' => $this->provider,
-                        'status' => $response->status(),
-                    ]);
-
-                    return null;
-                }
-
-                $rawText = (string) ($response->json('choices.0.message.content') ?? '');
-            } else {
-                $base = $this->baseUrl !== '' ? $this->baseUrl : 'https://generativelanguage.googleapis.com/v1beta';
-                $url = "{$base}/models/".rawurlencode($this->model).':generateContent';
-
-                $response = Http::connectTimeout(4)
-                    ->timeout($this->timeout)
-                    ->withHeaders([
-                        'x-goog-api-key' => $this->apiKey,
-                    ])
-                    ->post($url, [
-                        'contents' => [
-                            [
-                                'parts' => [
-                                    ['text' => $prompt],
-                                ],
-                            ],
-                        ],
-                        'generationConfig' => [
-                            'temperature' => 0.1,
-                            'responseMimeType' => 'application/json',
-                        ],
-                    ]);
-
-                if (! $response->successful()) {
-                    Log::warning('NewsAiClassifier fallback to Rule-Based V2', [
-                        'provider' => $this->provider,
-                        'status' => $response->status(),
-                    ]);
-
-                    return null;
-                }
-
-                $parts = $response->json('candidates.0.content.parts');
-                $rawText = is_array($parts) ? $this->extractGeminiResponseText($parts) : '';
+        if (! $resp['ok']) {
+            $context = ['provider' => $this->provider];
+            if ($resp['status'] !== null) {
+                $context['status'] = $resp['status'];
             }
-
-            return $this->decodeDecisions($rawText);
-        } catch (\Throwable $e) {
-            Log::warning('NewsAiClassifier fallback to Rule-Based V2', [
-                'provider' => $this->provider,
-                'error' => mb_substr($e->getMessage(), 0, 180),
-            ]);
+            if ($resp['error'] !== null) {
+                $context['error'] = $resp['error'];
+            }
+            Log::warning('NewsAiClassifier fallback to Rule-Based V2', $context);
 
             return null;
         }
+
+        return $this->decodeDecisions($resp['text']);
+    }
+
+    /**
+     * Kirim prompt ke provider AI dengan 1x retry otomatis khusus error sementara (429/503/koneksi).
+     *
+     * @return array{ok: bool, status: ?int, text: string, error: ?string}
+     */
+    private function sendPrompt(string $prompt): array
+    {
+        $lastStatus = null;
+        $lastError = null;
+
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                if ($this->provider === 'openai') {
+                    $base = $this->baseUrl !== '' ? $this->baseUrl : 'https://api.openai.com/v1';
+                    $response = Http::connectTimeout(4)
+                        ->timeout($this->timeout)
+                        ->withToken($this->apiKey)
+                        ->post("{$base}/chat/completions", [
+                            'model' => $this->model,
+                            'temperature' => 0.1,
+                            'response_format' => ['type' => 'json_object'],
+                            'messages' => [
+                                [
+                                    'role' => 'system',
+                                    'content' => 'Anda adalah kurator berita BPS Kabupaten Bangka Barat. Jawab hanya dengan JSON valid tanpa penjelasan tambahan.',
+                                ],
+                                [
+                                    'role' => 'user',
+                                    'content' => $prompt,
+                                ],
+                            ],
+                        ]);
+
+                    if ($response->successful()) {
+                        return [
+                            'ok' => true,
+                            'status' => $response->status(),
+                            'text' => (string) ($response->json('choices.0.message.content') ?? ''),
+                            'error' => null,
+                        ];
+                    }
+                } else {
+                    $base = $this->baseUrl !== '' ? $this->baseUrl : 'https://generativelanguage.googleapis.com/v1beta';
+                    $url = "{$base}/models/".rawurlencode($this->model).':generateContent';
+
+                    $response = Http::connectTimeout(4)
+                        ->timeout($this->timeout)
+                        ->withHeaders([
+                            'x-goog-api-key' => $this->apiKey,
+                        ])
+                        ->post($url, [
+                            'contents' => [
+                                [
+                                    'parts' => [
+                                        ['text' => $prompt],
+                                    ],
+                                ],
+                            ],
+                            'generationConfig' => [
+                                'temperature' => 0.1,
+                                'responseMimeType' => 'application/json',
+                            ],
+                        ]);
+
+                    if ($response->successful()) {
+                        $parts = $response->json('candidates.0.content.parts');
+
+                        return [
+                            'ok' => true,
+                            'status' => $response->status(),
+                            'text' => is_array($parts) ? $this->extractGeminiResponseText($parts) : '',
+                            'error' => null,
+                        ];
+                    }
+                }
+
+                $lastStatus = $response->status();
+                $lastError = null;
+
+                if ($attempt === 0 && in_array($lastStatus, [429, 503], true)) {
+                    if ($this->retryDelayMs > 0) {
+                        usleep($this->retryDelayMs * 1000);
+                    }
+
+                    continue;
+                }
+
+                return [
+                    'ok' => false,
+                    'status' => $lastStatus,
+                    'text' => '',
+                    'error' => null,
+                ];
+            } catch (ConnectionException $e) {
+                $lastStatus = null;
+                $lastError = mb_substr($e->getMessage(), 0, 180);
+
+                if ($attempt === 0) {
+                    if ($this->retryDelayMs > 0) {
+                        usleep($this->retryDelayMs * 1000);
+                    }
+
+                    continue;
+                }
+
+                return [
+                    'ok' => false,
+                    'status' => null,
+                    'text' => '',
+                    'error' => $lastError,
+                ];
+            } catch (\Throwable $e) {
+                return [
+                    'ok' => false,
+                    'status' => null,
+                    'text' => '',
+                    'error' => mb_substr($e->getMessage(), 0, 180),
+                ];
+            }
+        }
+
+        return [
+            'ok' => false,
+            'status' => $lastStatus,
+            'text' => '',
+            'error' => $lastError,
+        ];
     }
 
     /**
