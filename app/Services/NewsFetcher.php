@@ -180,8 +180,32 @@ class NewsFetcher
         'mayat',
         'ditemukan tewas',
         'ditemukan meninggal',
+        'ditemukan tak bernyawa',
         'tidak bernyawa',
         'tewas mengenaskan',
+        'penemuan kerangka',
+        'kerangka manusia',
+        'penemuan mayat',
+        'penemuan jasad',
+        'jasad bayi',
+        'kasus kematian',
+        'berujung maut',
+        'otaki pembunuhan',
+        'gantung diri',
+        'tewas tertabrak',
+        'kecelakaan maut',
+        'propam',
+        'satlantas',
+        'satnarkoba',
+        'satresnarkoba',
+        'kapolres',
+        'kapolsek',
+        'orang diamankan',
+        'pelaku diamankan',
+        'pria diamankan',
+        'warga diamankan',
+        'polisi amankan',
+        'polres amankan',
     ];
 
     private const NOISE_TITLE_PATTERNS = [
@@ -191,6 +215,21 @@ class NewsFetcher
         '/^(bps\s+kabupaten\s+bangka\s+barat|diskominfo\s+bangka\s+barat|pemkab\s+bangka\s+barat)$/i',
         '/^halo\s+sobat\b/i',
         '/\bmengucapkan\s+selamat\s+(merayakan\s+hari|hari\s+raya|tahun\s+baru|natal|idul\s*fitri|idul\s*adha)\b/i',
+        '/^berita\s+(?:dan\s+informasi|terbaru|terkini)\b.*\b(?:terkini|terbaru|hari\s+ini)\b/i',
+        '/^kumpulan\s+berita\b/i',
+        '/^indeks\s+berita\b/i',
+        '/^daftar\s+berita\b/i',
+        '/^(?:tag|topik|kategori)\s*[:|-]\s*/i',
+        '/\bterkini\s+dan\s+terbaru\s+hari\s+ini\b/i',
+    ];
+
+    private const ENRICH_SKIP_HOSTS = [
+        'news.google.com',
+        'antaranews.com',
+        'youtube.com',
+        'youtu.be',
+        't.me',
+        'telegram.me',
     ];
 
     private const SOCIAL_HOSTS = [
@@ -209,6 +248,13 @@ class NewsFetcher
         'Google News (Kecamatan Babar)' => 'https://news.google.com/rss/search?q=(Jebus+OR+%22Simpang+Teritip%22+OR+%22Kecamatan+Kelapa%22+OR+Tempilang+OR+Parittiga+OR+Muntok+OR+%22Kota+Mentok%22)+%22Bangka+Barat%22+when:7d+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
         'Google News (Pemkab & BPS Babar)' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22)+when:7d+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
         'Google News (Portal Regional Babel)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(site:bangka.tribunnews.com+OR+site:belitung.tribunnews.com+OR+site:rri.co.id+OR+site:babelpos.id+OR+site:metrotvnews.com+OR+site:liputan6.com+OR+site:inews.id)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
+        'Wow Babel (News Sitemap)' => 'https://www.wowbabel.com/sitemap-news.xml',
+        'RRI Sungailiat (Regional)' => 'https://rri.co.id/sungailiat/regional/sitemap_news.xml',
+        'RRI Sungailiat (Info Pemda)' => 'https://rri.co.id/sungailiat/info-pemda/sitemap_news.xml',
+        'RRI Sungailiat (Bisnis & Ekonomi)' => 'https://rri.co.id/sungailiat/bisnis/sitemap_news.xml',
+        'RRI Sungailiat (Kesehatan)' => 'https://rri.co.id/sungailiat/kesehatan/sitemap_news.xml',
+        'Suara Bangka' => 'https://www.suarabangka.com/feed/',
+        'Negeri Laskar Pelangi' => 'https://negerilaskarpelangi.com/feed/',
         'Mongabay Bangka Belitung' => 'https://mongabay.co.id/location/bangka-belitung/feed/',
     ];
 
@@ -471,6 +517,26 @@ class NewsFetcher
         }
 
         return false;
+    }
+
+    public static function isTopicOrIndexUrl(string $url): bool
+    {
+        $parts = parse_url(trim($url));
+        if (! is_array($parts)) {
+            return true;
+        }
+
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if ($host === 'news.google.com' || str_ends_with($host, '.news.google.com')) {
+            return false;
+        }
+
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+        if ($path === '') {
+            return true;
+        }
+
+        return preg_match('/(?:^|\/)(?:tag|tags|topik|topic|topics|kategori|category|indeks|index|arsip|archive|author|penulis|search|cari)(?:\/|$)/i', '/'.$path.'/') === 1;
     }
 
     public static function cleanText(string $value): string
@@ -765,12 +831,13 @@ class NewsFetcher
         $slugById = $categories->flip();
 
         $result = $this->fetchSingleSource($source->name, $source->url, $categories);
+        $items = $this->enrichItems($result['items'], $categories, 3);
 
         $source->update([
             'last_fetched_at' => now(),
             'last_status' => $result['status'],
             'last_error' => $result['error'],
-            'last_items_count' => count($result['items']),
+            'last_items_count' => count($items),
         ]);
 
         $sample = array_map(static function (array $item) use ($slugById): array {
@@ -781,15 +848,17 @@ class NewsFetcher
                 'region' => $item['region'],
                 'category' => $slugById->get($item['category_id'], 'umum'),
                 'source' => $item['source'],
+                'summary' => $item['summary'] ?? null,
+                'image_url' => $item['image_url'] ?? null,
                 'published_at' => $published instanceof Carbon ? $published->toIso8601String() : (string) $published,
             ];
-        }, array_slice($result['items'], 0, 5));
+        }, array_slice($items, 0, 5));
 
         return [
-            'status' => $result['status'],
+            'status' => count($items) > 0 ? $result['status'] : ($result['status'] === 'failed' ? 'failed' : 'empty'),
             'error' => $result['error'],
             'resolved_url' => $result['resolved_url'],
-            'items_count' => count($result['items']),
+            'items_count' => count($items),
             'sample' => $sample,
         ];
     }
@@ -839,6 +908,30 @@ class NewsFetcher
                     'resolved_url' => $finalUrl,
                     'items' => $parsedXml,
                 ];
+            }
+
+            // 1b. Jika sitemapindex, ikuti 1 hop ke child sitemap yang mengandung "news"
+            $newsSitemapUrl = $this->extractNewsSitemapFromIndex($body, $finalUrl);
+            if ($newsSitemapUrl !== null) {
+                $smResp = $this->safeGet($newsSitemapUrl);
+                if (! $smResp['ok']) {
+                    return [
+                        'status' => 'failed',
+                        'error' => 'News sitemap gagal: '.($smResp['error'] ?? 'HTTP error'),
+                        'resolved_url' => $smResp['url'],
+                        'items' => [],
+                    ];
+                }
+
+                $smItems = $this->parseXmlFeed($smResp['body'], $defaultSource, $categories);
+                if ($smItems !== null) {
+                    return [
+                        'status' => count($smItems) > 0 ? 'ok' : 'empty',
+                        'error' => count($smItems) > 0 ? null : 'Tidak ada berita relevan Bangka Barat dalam '.self::MAX_SYNC_AGE_DAYS.' hari terakhir.',
+                        'resolved_url' => $smResp['url'],
+                        'items' => $smItems,
+                    ];
+                }
             }
 
             // 2. Jika YouTube handle/channel HTML, ekstrak channel_id -> Atom RSS resmi
@@ -943,9 +1036,15 @@ class NewsFetcher
                     ? self::cleanText((string) $entry->source)
                     : $defaultSource;
                 $rawDesc = (string) ($entry->description ?? '');
+                $contentNs = $entry->children('http://purl.org/rss/1.0/modules/content/');
+                $rawContent = isset($contentNs->encoded) ? (string) $contentNs->encoded : '';
+                if (self::cleanText($rawDesc) === '' && $rawContent !== '') {
+                    $rawDesc = $rawContent;
+                }
                 $rawDate = trim((string) ($entry->pubDate ?? ''));
+                $imageUrl = $this->extractImageFromXmlEntry($entry, $rawDesc, $rawContent);
 
-                $item = $this->normalizeEntry($rawTitle, $rawUrl, $rawDesc, $rawDate, $source, $categories, $cutoff);
+                $item = $this->normalizeEntry($rawTitle, $rawUrl, $rawDesc, $rawDate, $source, $categories, $cutoff, $imageUrl);
                 if ($item !== null) {
                     $collected[] = $item;
                 }
@@ -963,12 +1062,24 @@ class NewsFetcher
                     $rawUrl = trim((string) $entry->link['href']);
                 }
 
+                $mediaNs = $entry->children('http://search.yahoo.com/mrss/');
                 $rawDesc = (string) ($entry->summary ?? $entry->content ?? '');
-                if (trim($rawDesc) === '') {
-                    $mediaNs = $entry->children('http://search.yahoo.com/mrss/');
-                    if (isset($mediaNs->group->description)) {
-                        $rawDesc = (string) $mediaNs->group->description;
-                    }
+                if (trim($rawDesc) === '' && isset($mediaNs->group->description)) {
+                    $rawDesc = (string) $mediaNs->group->description;
+                }
+
+                $imageUrl = null;
+                if (isset($mediaNs->group->thumbnail)) {
+                    $imageUrl = trim((string) ($mediaNs->group->thumbnail->attributes()->url ?? ''));
+                } elseif (isset($mediaNs->thumbnail)) {
+                    $imageUrl = trim((string) ($mediaNs->thumbnail->attributes()->url ?? ''));
+                } elseif (isset($mediaNs->group->content)) {
+                    $imageUrl = trim((string) ($mediaNs->group->content->attributes()->url ?? ''));
+                } elseif (isset($mediaNs->content)) {
+                    $imageUrl = trim((string) ($mediaNs->content->attributes()->url ?? ''));
+                }
+                if ($imageUrl === '') {
+                    $imageUrl = null;
                 }
 
                 $rawDate = trim((string) ($entry->published ?? $entry->updated ?? ''));
@@ -976,7 +1087,7 @@ class NewsFetcher
                     ? self::cleanText((string) $entry->author->name)
                     : $defaultSource;
 
-                $item = $this->normalizeEntry($rawTitle, $rawUrl, $rawDesc, $rawDate, $source, $categories, $cutoff);
+                $item = $this->normalizeEntry($rawTitle, $rawUrl, $rawDesc, $rawDate, $source, $categories, $cutoff, $imageUrl);
                 if ($item !== null) {
                     $collected[] = $item;
                 }
@@ -999,14 +1110,391 @@ class NewsFetcher
                 $rawDate = trim((string) ($news->publication_date ?? $urlNode->lastmod ?? ''));
                 $pubName = trim((string) ($news->publication->name ?? ''));
                 $source = $pubName !== '' ? self::cleanText($pubName) : $defaultSource;
+                $extraContext = self::cleanText((string) ($news->keywords ?? ''));
 
-                $item = $this->normalizeEntry($rawTitle, $loc, '', $rawDate, $source, $categories, $cutoff);
+                $imageNs = $urlNode->children('http://www.google.com/schemas/sitemap-image/1.1');
+                $imageUrl = isset($imageNs->image->loc) ? trim((string) $imageNs->image->loc) : null;
+
+                $item = $this->normalizeEntry($rawTitle, $loc, '', $rawDate, $source, $categories, $cutoff, $imageUrl, $extraContext);
                 if ($item !== null) {
                     $collected[] = $item;
                 }
             }
 
             return $collected;
+        }
+
+        return null;
+    }
+
+    private function extractNewsSitemapFromIndex(string $body, string $baseUrl): ?string
+    {
+        $trimmed = ltrim($body);
+        if ($trimmed === '' || ! str_starts_with($trimmed, '<')) {
+            return null;
+        }
+
+        $prevUseErrors = libxml_use_internal_errors(true);
+        $xml = @simplexml_load_string($body, SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prevUseErrors);
+
+        if (! $xml instanceof SimpleXMLElement || strtolower($xml->getName()) !== 'sitemapindex' || ! isset($xml->sitemap)) {
+            return null;
+        }
+
+        $count = 0;
+        foreach ($xml->sitemap as $node) {
+            if ($count >= 25) {
+                break;
+            }
+            $count++;
+
+            $loc = trim((string) ($node->loc ?? ''));
+            if ($loc === '') {
+                continue;
+            }
+
+            $path = strtolower((string) parse_url($loc, PHP_URL_PATH));
+            if (str_contains($path, 'news')) {
+                return $this->resolveRelativeUrl($loc, $baseUrl);
+            }
+        }
+
+        return null;
+    }
+
+    private function extractImageFromXmlEntry(SimpleXMLElement $entry, string $rawDesc, string $rawContent): ?string
+    {
+        $mediaNs = $entry->children('http://search.yahoo.com/mrss/');
+        if (isset($mediaNs->content)) {
+            foreach ($mediaNs->content as $mediaContent) {
+                $attrs = $mediaContent->attributes();
+                $url = trim((string) ($attrs->url ?? ''));
+                $type = strtolower(trim((string) ($attrs->type ?? '')));
+                $medium = strtolower(trim((string) ($attrs->medium ?? '')));
+                if ($url !== '' && ($medium === 'image' || $type === '' || str_starts_with($type, 'image/'))) {
+                    return $url;
+                }
+            }
+        }
+
+        if (isset($mediaNs->thumbnail)) {
+            $url = trim((string) ($mediaNs->thumbnail->attributes()->url ?? ''));
+            if ($url !== '') {
+                return $url;
+            }
+        }
+
+        if (isset($entry->enclosure)) {
+            $attrs = $entry->enclosure->attributes();
+            $type = strtolower(trim((string) ($attrs->type ?? '')));
+            $url = trim((string) ($attrs->url ?? ''));
+            if ($url !== '' && str_starts_with($type, 'image/')) {
+                return $url;
+            }
+        }
+
+        foreach ([$rawDesc, $rawContent] as $html) {
+            if ($html !== '' && preg_match('/<img[^>]+src=["\'](https?:\/\/[^"\']+)["\']/i', $html, $match) === 1) {
+                return html_entity_decode(trim($match[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+        }
+
+        return null;
+    }
+
+    private function sanitizeImageUrl(?string $url, ?string $baseUrl = null): ?string
+    {
+        if ($url === null) {
+            return null;
+        }
+
+        $trimmed = trim($url);
+        if ($trimmed === '' || str_starts_with(strtolower($trimmed), 'data:')) {
+            return null;
+        }
+
+        if ($baseUrl !== null) {
+            $trimmed = $this->resolveRelativeUrl($trimmed, $baseUrl);
+        }
+
+        $parts = parse_url($trimmed);
+        if (! is_array($parts)) {
+            return null;
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+            return null;
+        }
+
+        if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+            return null;
+        }
+
+        $hostClean = trim($host, '[]');
+        if (filter_var($hostClean, FILTER_VALIDATE_IP)) {
+            if (filter_var($hostClean, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return null;
+            }
+        }
+
+        $pathLower = strtolower((string) ($parts['path'] ?? ''));
+        if (preg_match('/(?:1x1|spacer|blank\.gif|pixel|tracking|beacon)/i', $pathLower) === 1) {
+            return null;
+        }
+
+        return mb_substr($trimmed, 0, 1000);
+    }
+
+    /**
+     * Perkaya item artikel langsung dengan JSON-LD NewsArticle / OpenGraph (dibatasi).
+     * Melewati domain aggregator, sosial, dan ANTARA sesuai kepatuhan hak cipta.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    public function enrichItems(array $items, Collection $categories, int $maxEnrich = 15): array
+    {
+        $enrichedCount = 0;
+        $output = [];
+        $umumId = $categories->get('umum');
+
+        foreach ($items as $item) {
+            $needsSummary = empty($item['summary']);
+            $needsImage = empty($item['image_url']);
+            $url = trim((string) ($item['url'] ?? ''));
+
+            if ((! $needsSummary && ! $needsImage) || $url === '' || $enrichedCount >= $maxEnrich || $this->shouldSkipEnrich($url)) {
+                $output[] = $item;
+
+                continue;
+            }
+
+            $enrichedCount++;
+            $resp = $this->safeGet($url);
+            if (! $resp['ok']) {
+                $output[] = $item;
+
+                continue;
+            }
+
+            $meta = $this->extractArticleMetadataFromHtml($resp['body'], $resp['url']);
+            if ($meta['is_topic_page']) {
+                continue;
+            }
+
+            $title = (string) ($item['title'] ?? '');
+            $source = (string) ($item['source'] ?? '');
+
+            if ($needsSummary && $meta['summary'] !== null) {
+                $newSummary = self::cleanSummary($meta['summary'], $title, $source);
+                if ($newSummary !== null) {
+                    if (self::isCrimeNews($title.' '.$newSummary)) {
+                        continue;
+                    }
+
+                    $item['summary'] = $newSummary;
+
+                    $currentCatId = $item['category_id'] ?? $item['news_category_id'] ?? null;
+                    if ($currentCatId === null || ($umumId !== null && $currentCatId === $umumId)) {
+                        $newSlug = $this->classifyCategory($title.' '.$newSummary);
+                        if ($newSlug !== 'umum' && isset($categories[$newSlug])) {
+                            if (array_key_exists('category_id', $item) || ! array_key_exists('news_category_id', $item)) {
+                                $item['category_id'] = $categories[$newSlug];
+                            }
+                            if (array_key_exists('news_category_id', $item)) {
+                                $item['news_category_id'] = $categories[$newSlug];
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ($needsImage && $meta['image_url'] !== null) {
+                $safeImg = $this->sanitizeImageUrl($meta['image_url'], $resp['url']);
+                if ($safeImg !== null) {
+                    $item['image_url'] = $safeImg;
+                }
+            }
+
+            $output[] = $item;
+        }
+
+        return $output;
+    }
+
+    private function shouldSkipEnrich(string $url): bool
+    {
+        $host = strtolower(preg_replace('/^www\./', '', (string) parse_url($url, PHP_URL_HOST)));
+        if ($host === '') {
+            return true;
+        }
+
+        foreach (self::ENRICH_SKIP_HOSTS as $skip) {
+            if ($host === $skip || str_ends_with($host, '.'.$skip)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array{is_topic_page: bool, summary: ?string, image_url: ?string}
+     */
+    private function extractArticleMetadataFromHtml(string $html, string $baseUrl): array
+    {
+        $hasArticleType = false;
+        $isCollectionOnly = false;
+        $summary = null;
+        $imageUrl = null;
+
+        if (preg_match_all('/<script[^>]+type=["\']application\/ld\+json["\'][^>]*>([\s\S]*?)<\/script>/i', $html, $matches)) {
+            $articleTypes = ['newsarticle', 'article', 'reportagenewsarticle', 'blogposting'];
+            $collectionTypes = ['collectionpage', 'searchresultspage'];
+
+            foreach ($matches[1] as $rawJson) {
+                $decoded = json_decode(trim(html_entity_decode($rawJson, ENT_QUOTES | ENT_HTML5, 'UTF-8')), true);
+                if (! is_array($decoded)) {
+                    continue;
+                }
+
+                foreach ($this->flattenJsonLdNodes($decoded) as $node) {
+                    $types = $node['@type'] ?? [];
+                    $typeList = array_map('strtolower', is_array($types) ? $types : [(string) $types]);
+
+                    $nodeIsArticle = count(array_intersect($typeList, $articleTypes)) > 0;
+                    $nodeIsCollection = count(array_intersect($typeList, $collectionTypes)) > 0;
+
+                    if ($nodeIsCollection) {
+                        $isCollectionOnly = true;
+                    }
+
+                    if ($nodeIsArticle) {
+                        $hasArticleType = true;
+
+                        if ($summary === null && isset($node['description']) && is_string($node['description'])) {
+                            $candidate = self::cleanText($node['description']);
+                            if ($candidate !== '') {
+                                $summary = $candidate;
+                            }
+                        }
+
+                        if ($imageUrl === null && isset($node['image'])) {
+                            $imageUrl = $this->extractJsonLdImageUrl($node['image'], $baseUrl);
+                        }
+                    }
+                }
+            }
+        }
+
+        if ($isCollectionOnly && ! $hasArticleType) {
+            return [
+                'is_topic_page' => true,
+                'summary' => null,
+                'image_url' => null,
+            ];
+        }
+
+        if ($summary === null || $imageUrl === null) {
+            $prevUseErrors = libxml_use_internal_errors(true);
+            $dom = new DOMDocument;
+            $loaded = @$dom->loadHTML('<?xml encoding="utf-8" ?>'.$html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+            libxml_clear_errors();
+            libxml_use_internal_errors($prevUseErrors);
+
+            if ($loaded) {
+                $xpath = new DOMXPath($dom);
+
+                if ($summary === null) {
+                    $summary = $this->extractMetaContent($xpath, [
+                        '//meta[@property="og:description"]/@content',
+                        '//meta[@name="description"]/@content',
+                        '//meta[@name="twitter:description"]/@content',
+                    ]);
+                }
+
+                if ($imageUrl === null) {
+                    $rawMetaImg = $this->extractMetaContent($xpath, [
+                        '//meta[@property="og:image"]/@content',
+                        '//meta[@name="twitter:image"]/@content',
+                        '//meta[@property="twitter:image"]/@content',
+                    ]);
+                    $imageUrl = $this->sanitizeImageUrl($rawMetaImg, $baseUrl);
+                }
+            }
+        }
+
+        return [
+            'is_topic_page' => false,
+            'summary' => $summary,
+            'image_url' => $imageUrl,
+        ];
+    }
+
+    /**
+     * @param  array<mixed>  $decoded
+     * @return array<int, array<string, mixed>>
+     */
+    private function flattenJsonLdNodes(array $decoded): array
+    {
+        $nodes = [];
+        $items = array_is_list($decoded) ? $decoded : [$decoded];
+
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $nodes[] = $item;
+            if (isset($item['@graph']) && is_array($item['@graph'])) {
+                foreach ($item['@graph'] as $child) {
+                    if (is_array($child)) {
+                        $nodes[] = $child;
+                    }
+                }
+            }
+        }
+
+        return $nodes;
+    }
+
+    private function extractJsonLdImageUrl(mixed $image, string $baseUrl): ?string
+    {
+        if (is_string($image)) {
+            return $this->sanitizeImageUrl($image, $baseUrl);
+        }
+
+        if (! is_array($image)) {
+            return null;
+        }
+
+        if (isset($image['url']) && is_string($image['url'])) {
+            return $this->sanitizeImageUrl($image['url'], $baseUrl);
+        }
+
+        if (array_is_list($image) && isset($image[0])) {
+            return $this->extractJsonLdImageUrl($image[0], $baseUrl);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<int, string>  $queries
+     */
+    private function extractMetaContent(DOMXPath $xpath, array $queries): ?string
+    {
+        foreach ($queries as $query) {
+            $nodes = $xpath->query($query);
+            if ($nodes && $nodes->length > 0) {
+                $val = self::cleanText((string) $nodes->item(0)?->nodeValue);
+                if ($val !== '') {
+                    return $val;
+                }
+            }
         }
 
         return null;
@@ -1106,22 +1594,25 @@ class NewsFetcher
         string $rawDate,
         string $source,
         Collection $categories,
-        Carbon $cutoff
+        Carbon $cutoff,
+        ?string $imageUrl = null,
+        string $extraContext = ''
     ): ?array {
         $title = self::cleanTitle($rawTitle, $source);
         $url = self::normalizeUrl($rawUrl);
 
-        if ($title === '' || $url === '' || self::isNoiseTitle($title)) {
+        if ($title === '' || $url === '' || self::isNoiseTitle($title) || self::isTopicOrIndexUrl($url)) {
             return null;
         }
 
         $summary = self::cleanSummary($rawDesc, $title, $source);
+        $secondaryContext = trim(($summary ?? '').' '.$extraContext);
 
-        if (self::isCrimeNews($title.' '.($summary ?? ''))) {
+        if (self::isCrimeNews($title.' '.$secondaryContext)) {
             return null;
         }
 
-        $region = $this->detectRegionForItem($title, $summary ?? '');
+        $region = $this->detectRegionForItem($title, $secondaryContext);
         if ($region === null) {
             return null;
         }
@@ -1139,7 +1630,7 @@ class NewsFetcher
             return null;
         }
 
-        $categorySlug = $this->classifyCategory($title.' '.($summary ?? ''));
+        $categorySlug = $this->classifyCategory($title.' '.$secondaryContext);
 
         return [
             'category_id' => $categories[$categorySlug] ?? $categories['umum'] ?? null,
@@ -1148,6 +1639,7 @@ class NewsFetcher
             'source' => mb_substr($source, 0, 100),
             'region' => $region,
             'summary' => $summary,
+            'image_url' => $this->sanitizeImageUrl($imageUrl),
             'published_at' => $publishedAt,
         ];
     }

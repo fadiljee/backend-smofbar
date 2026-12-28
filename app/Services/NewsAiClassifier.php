@@ -1,0 +1,327 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+class NewsAiClassifier
+{
+    public const VALID_CATEGORIES = [
+        'ekonomi',
+        'pertambangan',
+        'pertanian',
+        'perikanan',
+        'lingkungan',
+        'pemerintahan',
+        'ketenagakerjaan',
+        'kemiskinan',
+        'kesehatan',
+        'pendidikan',
+        'kependudukan',
+        'sosial',
+        'umum',
+    ];
+
+    public const VALID_REGIONS = [
+        'Bangka Barat',
+        'Mentok',
+        'Parittiga',
+        'Simpang Teritip',
+        'Jebus',
+        'Kelapa',
+        'Tempilang',
+    ];
+
+    private bool $enabled;
+
+    private string $provider;
+
+    private string $apiKey;
+
+    private string $model;
+
+    private string $baseUrl;
+
+    private int $timeout;
+
+    private int $batchSize;
+
+    public function __construct(
+        ?bool $enabled = null,
+        ?string $provider = null,
+        ?string $apiKey = null,
+        ?string $model = null,
+        ?string $baseUrl = null,
+        ?int $timeout = null,
+        ?int $batchSize = null
+    ) {
+        $config = config('services.news_ai', []);
+
+        $this->enabled = $enabled ?? (bool) ($config['enabled'] ?? true);
+        $this->provider = strtolower(trim((string) ($provider ?? ($config['provider'] ?? 'gemini')))) ?: 'gemini';
+        $this->apiKey = trim((string) ($apiKey ?? ($config['api_key'] ?? '')));
+        $this->model = trim((string) ($model ?? ($config['model'] ?? 'gemini-2.5-flash-lite'))) ?: 'gemini-2.5-flash-lite';
+        $this->baseUrl = rtrim(trim((string) ($baseUrl ?? ($config['base_url'] ?? ''))), '/');
+        $this->timeout = max(3, min((int) ($timeout ?? ($config['timeout'] ?? 15)), 45));
+        $this->batchSize = max(1, min((int) ($batchSize ?? ($config['batch_size'] ?? 20)), 30));
+    }
+
+    public function isConfigured(): bool
+    {
+        return $this->enabled && $this->apiKey !== '';
+    }
+
+    public function provider(): string
+    {
+        return $this->provider;
+    }
+
+    public function model(): string
+    {
+        return $this->model;
+    }
+
+    /**
+     * Klasifikasikan berita baru secara batch dengan cloud LLM.
+     * Jika API key kosong, error, timeout, atau JSON tidak valid, otomatis fallback ke hasil Lapis 1.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array{items: array<int, array<string, mixed>>, used: bool, rejected: int, fallback: bool}
+     */
+    public function classifyBatch(array $items, Collection $categories): array
+    {
+        if (! $this->isConfigured() || $items === []) {
+            return [
+                'items' => array_values($items),
+                'used' => false,
+                'rejected' => 0,
+                'fallback' => false,
+            ];
+        }
+
+        $slugById = $categories->flip();
+        $resultItems = [];
+        $used = false;
+        $rejected = 0;
+        $fallback = false;
+
+        foreach (array_chunk(array_values($items), $this->batchSize) as $chunk) {
+            $payloadItems = [];
+            foreach ($chunk as $idx => $item) {
+                $catId = $item['news_category_id'] ?? $item['category_id'] ?? null;
+                $payloadItems[] = [
+                    'idx' => $idx,
+                    'title' => (string) ($item['title'] ?? ''),
+                    'source' => (string) ($item['source'] ?? ''),
+                    'summary' => isset($item['summary']) ? (string) $item['summary'] : null,
+                    'rule_region' => (string) ($item['region'] ?? 'Bangka Barat'),
+                    'rule_category' => (string) ($slugById->get($catId) ?? 'umum'),
+                ];
+            }
+
+            $decisions = $this->requestDecisions($payloadItems);
+            if ($decisions === null) {
+                $fallback = true;
+                array_push($resultItems, ...$chunk);
+
+                continue;
+            }
+
+            $used = true;
+            $decisionMap = [];
+            foreach ($decisions as $decision) {
+                if (is_array($decision) && isset($decision['idx']) && is_numeric($decision['idx'])) {
+                    $decisionMap[(int) $decision['idx']] = $decision;
+                }
+            }
+
+            foreach ($chunk as $idx => $item) {
+                if (! isset($decisionMap[$idx])) {
+                    $resultItems[] = $item;
+
+                    continue;
+                }
+
+                $decision = $decisionMap[$idx];
+                if (array_key_exists('keep', $decision) && $decision['keep'] === false) {
+                    $rejected++;
+
+                    continue;
+                }
+
+                if (isset($decision['category']) && is_string($decision['category'])) {
+                    $catSlug = strtolower(trim($decision['category']));
+                    if (in_array($catSlug, self::VALID_CATEGORIES, true) && isset($categories[$catSlug])) {
+                        $catId = $categories[$catSlug];
+                        if (array_key_exists('category_id', $item) || ! array_key_exists('news_category_id', $item)) {
+                            $item['category_id'] = $catId;
+                        }
+                        if (array_key_exists('news_category_id', $item)) {
+                            $item['news_category_id'] = $catId;
+                        }
+                    }
+                }
+
+                if (isset($decision['region']) && is_string($decision['region'])) {
+                    $region = trim($decision['region']);
+                    if (in_array($region, self::VALID_REGIONS, true)) {
+                        $item['region'] = $region;
+                    }
+                }
+
+                if (isset($decision['summary']) && is_string($decision['summary']) && trim($decision['summary']) !== '') {
+                    $cleaned = NewsFetcher::cleanSummary(
+                        $decision['summary'],
+                        (string) ($item['title'] ?? ''),
+                        (string) ($item['source'] ?? '')
+                    );
+                    if ($cleaned !== null) {
+                        $item['summary'] = $cleaned;
+                    }
+                }
+
+                $resultItems[] = $item;
+            }
+        }
+
+        return [
+            'items' => $resultItems,
+            'used' => $used,
+            'rejected' => $rejected,
+            'fallback' => $fallback,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $payloadItems
+     * @return array<int, mixed>|null
+     */
+    private function requestDecisions(array $payloadItems): ?array
+    {
+        $prompt = $this->buildPrompt($payloadItems);
+
+        try {
+            if ($this->provider === 'openai') {
+                $base = $this->baseUrl !== '' ? $this->baseUrl : 'https://api.openai.com/v1';
+                $response = Http::connectTimeout(4)
+                    ->timeout($this->timeout)
+                    ->withToken($this->apiKey)
+                    ->post("{$base}/chat/completions", [
+                        'model' => $this->model,
+                        'temperature' => 0.1,
+                        'response_format' => ['type' => 'json_object'],
+                        'messages' => [
+                            [
+                                'role' => 'system',
+                                'content' => 'Anda adalah kurator berita BPS Kabupaten Bangka Barat. Jawab hanya dengan JSON valid tanpa penjelasan tambahan.',
+                            ],
+                            [
+                                'role' => 'user',
+                                'content' => $prompt,
+                            ],
+                        ],
+                    ]);
+
+                if (! $response->successful()) {
+                    Log::warning('NewsAiClassifier fallback to Rule-Based V2', [
+                        'provider' => $this->provider,
+                        'status' => $response->status(),
+                    ]);
+
+                    return null;
+                }
+
+                $rawText = (string) ($response->json('choices.0.message.content') ?? '');
+            } else {
+                $base = $this->baseUrl !== '' ? $this->baseUrl : 'https://generativelanguage.googleapis.com/v1beta';
+                $url = "{$base}/models/".rawurlencode($this->model).':generateContent';
+
+                $response = Http::connectTimeout(4)
+                    ->timeout($this->timeout)
+                    ->withHeaders([
+                        'x-goog-api-key' => $this->apiKey,
+                    ])
+                    ->post($url, [
+                        'contents' => [
+                            [
+                                'parts' => [
+                                    ['text' => $prompt],
+                                ],
+                            ],
+                        ],
+                        'generationConfig' => [
+                            'temperature' => 0.1,
+                            'responseMimeType' => 'application/json',
+                        ],
+                    ]);
+
+                if (! $response->successful()) {
+                    Log::warning('NewsAiClassifier fallback to Rule-Based V2', [
+                        'provider' => $this->provider,
+                        'status' => $response->status(),
+                    ]);
+
+                    return null;
+                }
+
+                $rawText = (string) ($response->json('candidates.0.content.parts.0.text') ?? '');
+            }
+
+            return $this->decodeDecisions($rawText);
+        } catch (\Throwable $e) {
+            Log::warning('NewsAiClassifier fallback to Rule-Based V2', [
+                'provider' => $this->provider,
+                'error' => mb_substr($e->getMessage(), 0, 180),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $payloadItems
+     */
+    private function buildPrompt(array $payloadItems): string
+    {
+        $categoriesJson = implode(', ', self::VALID_CATEGORIES);
+        $regionsJson = implode(', ', self::VALID_REGIONS);
+        $itemsJson = json_encode($payloadItems, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return implode("\n", [
+            'Tugas: Kurasi berita untuk dashboard BPS Kabupaten Bangka Barat (SMOFBAR).',
+            'Aturan untuk setiap item:',
+            '1. keep=false jika berita tentang kriminalitas, kecelakaan maut, penemuan jenazah/kerangka, penangkapan/hukum pidana, ucapan selamat seremonial tanpa substansi, atau halaman indeks/topik/kumpulan berita.',
+            '2. keep=true jika berita faktual dan relevan bagi Bangka Barat (ekonomi, sektoral, sosial, kesehatan, pendidikan, pemerintahan, lingkungan, atau peristiwa masyarakat positif).',
+            '3. Pilih tepat satu category dari: '.$categoriesJson.'.',
+            '4. Pilih tepat satu region dari: '.$regionsJson.'.',
+            '5. Jika summary asli tersedia atau perlu dirapikan, buat ringkasan faktual 1 kalimat singkat (maks 220 karakter) tanpa mengarang fakta baru. Jika hanya ada judul dan tidak ada fakta tambahan, isi summary=null.',
+            'Kembalikan HANYA objek JSON dengan skema: {"decisions":[{"idx":0,"keep":true,"category":"ekonomi","region":"Mentok","summary":null}]}',
+            'Data berita:',
+            (string) $itemsJson,
+        ]);
+    }
+
+    /**
+     * @return array<int, mixed>|null
+     */
+    private function decodeDecisions(string $rawText): ?array
+    {
+        $trimmed = trim($rawText);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('/^```(?:json)?\s*([\s\S]*?)\s*```$/i', $trimmed, $match) === 1) {
+            $trimmed = trim($match[1]);
+        }
+
+        $decoded = json_decode($trimmed, true);
+        if (! is_array($decoded) || ! isset($decoded['decisions']) || ! is_array($decoded['decisions'])) {
+            return null;
+        }
+
+        return $decoded['decisions'];
+    }
+}

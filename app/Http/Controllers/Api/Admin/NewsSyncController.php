@@ -8,6 +8,7 @@ use App\Models\NewsArchive;
 use App\Models\NewsCategory;
 use App\Models\NewsSource;
 use App\Models\NewsSyncLog;
+use App\Services\NewsAiClassifier;
 use App\Services\NewsPersister;
 use App\Support\ActivityLogger;
 use Carbon\Carbon;
@@ -19,7 +20,7 @@ use Illuminate\Validation\Rule;
 
 class NewsSyncController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, NewsAiClassifier $aiClassifier): JsonResponse
     {
         abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
@@ -65,12 +66,17 @@ class NewsSyncController extends Controller
                 'active_news_count' => News::count(),
                 'archived_news_count' => NewsArchive::count(),
                 'last_sync' => NewsSyncLog::query()->orderByDesc('started_at')->first(),
+                'ai_classifier' => [
+                    'enabled' => $aiClassifier->isConfigured(),
+                    'provider' => $aiClassifier->provider(),
+                    'model' => $aiClassifier->model(),
+                ],
             ],
             'logs' => $logs,
         ]);
     }
 
-    public function runSync(Request $request): JsonResponse
+    public function runSync(Request $request, NewsAiClassifier $aiClassifier): JsonResponse
     {
         abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
@@ -89,11 +95,16 @@ class NewsSyncController extends Controller
                 'active_news_count' => News::count(),
                 'archived_news_count' => NewsArchive::count(),
                 'last_sync' => NewsSyncLog::query()->orderByDesc('started_at')->first(),
+                'ai_classifier' => [
+                    'enabled' => $aiClassifier->isConfigured(),
+                    'provider' => $aiClassifier->provider(),
+                    'model' => $aiClassifier->model(),
+                ],
             ],
         ], $exitCode === 0 ? 200 : 500);
     }
 
-    public function runArchive(Request $request): JsonResponse
+    public function runArchive(Request $request, NewsAiClassifier $aiClassifier): JsonResponse
     {
         abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
 
@@ -114,6 +125,11 @@ class NewsSyncController extends Controller
                 'active_news_count' => News::count(),
                 'archived_news_count' => NewsArchive::count(),
                 'last_sync' => NewsSyncLog::query()->orderByDesc('started_at')->first(),
+                'ai_classifier' => [
+                    'enabled' => $aiClassifier->isConfigured(),
+                    'provider' => $aiClassifier->provider(),
+                    'model' => $aiClassifier->model(),
+                ],
             ],
         ], $exitCode === 0 ? 200 : 500);
     }
@@ -138,12 +154,13 @@ class NewsSyncController extends Controller
     /**
      * Terima push berita dari worker / GitHub Actions saat outbound RSS server diblokir firewall.
      */
-    public function ingest(Request $request, NewsPersister $persister): JsonResponse
+    public function ingest(Request $request, NewsPersister $persister, NewsAiClassifier $aiClassifier): JsonResponse
     {
         $this->assertValidSyncToken($request);
 
         $data = $request->validate([
             'trigger' => ['nullable', 'string', 'max:40'],
+            'ai_classified' => ['nullable', 'boolean'],
             'items' => ['required', 'array', 'max:300'],
             'items.*.title' => ['required', 'string', 'max:300'],
             'items.*.url' => ['required', 'url:http,https', 'max:1000'],
@@ -187,7 +204,18 @@ class NewsSyncController extends Controller
                 ];
             }
 
-            $stats = $persister->persist($normalizedItems);
+            $fetchedCount = count($data['items']);
+            $newItems = $persister->filterNewItems($normalizedItems);
+
+            if (! ($data['ai_classified'] ?? false) && $newItems !== [] && $aiClassifier->isConfigured()) {
+                $aiResult = $aiClassifier->classifyBatch($newItems, $categories);
+                $itemsToPersist = $aiResult['items'];
+            } else {
+                $itemsToPersist = $newItems;
+            }
+
+            $stats = $persister->persist($itemsToPersist);
+            $totalSkipped = max(0, $fetchedCount - $stats['inserted'] - $stats['archived']);
 
             if (! empty($data['source_reports'])) {
                 $now = now();
@@ -204,19 +232,19 @@ class NewsSyncController extends Controller
             }
 
             $log->update([
-                'fetched' => $stats['fetched'],
+                'fetched' => $fetchedCount,
                 'inserted' => $stats['inserted'],
-                'skipped' => $stats['skipped'],
+                'skipped' => $totalSkipped,
                 'status' => 'success',
                 'finished_at' => now(),
             ]);
 
             return response()->json([
-                'message' => "Ingest selesai: {$stats['inserted']} baru, {$stats['archived']} diarsipkan dari {$stats['fetched']} berita.",
-                'fetched' => $stats['fetched'],
+                'message' => "Ingest selesai: {$stats['inserted']} baru, {$stats['archived']} diarsipkan dari {$fetchedCount} berita.",
+                'fetched' => $fetchedCount,
                 'inserted' => $stats['inserted'],
                 'archived' => $stats['archived'],
-                'skipped' => $stats['skipped'],
+                'skipped' => $totalSkipped,
             ]);
         } catch (\Throwable $e) {
             $log->update([

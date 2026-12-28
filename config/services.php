@@ -39,4 +39,14 @@ return [
         'token' => env('NEWS_INGEST_TOKEN'),
     ],
 
+    'news_ai' => [
+        'enabled' => filter_var(env('NEWS_AI_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'provider' => env('NEWS_AI_PROVIDER', 'gemini'),
+        'api_key' => env('NEWS_AI_API_KEY', env('GEMINI_API_KEY')),
+        'model' => env('NEWS_AI_MODEL', 'gemini-2.5-flash-lite'),
+        'base_url' => env('NEWS_AI_BASE_URL'),
+        'timeout' => (int) env('NEWS_AI_TIMEOUT', 15),
+        'batch_size' => (int) env('NEWS_AI_BATCH_SIZE', 20),
+    ],
+
 ];
