@@ -105,6 +105,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/nerwilis/news-sync/logs', [NewsSyncController::class, 'index']);
     Route::post('/nerwilis/news-sync/run', [NewsSyncController::class, 'runSync'])->middleware('throttle:5,1');
     Route::post('/nerwilis/news-sync/archive', [NewsSyncController::class, 'runArchive']);
+    Route::post('/nerwilis/news-sync/test-ai', [NewsSyncController::class, 'testAi'])->middleware('throttle:10,1');
     Route::get('/nerwilis/news-sources', [NewsSourceController::class, 'index']);
     Route::post('/nerwilis/news-sources', [NewsSourceController::class, 'store']);
     Route::put('/nerwilis/news-sources/{newsSource}', [NewsSourceController::class, 'update']);
