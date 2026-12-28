@@ -38,13 +38,13 @@ class NewsSourceSeeder extends Seeder
                 'name' => 'Google News (Pemkab & BPS Babar)',
                 'type' => 'rss',
                 'is_active' => true,
-                'url' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22)+when:7d+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
+                'url' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22+OR+site:bangkabaratkab.go.id+OR+site:bangkabaratkab.bps.go.id)+when:7d+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
             ],
             [
                 'name' => 'Google News (Portal Regional Babel)',
                 'type' => 'rss',
                 'is_active' => true,
-                'url' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(site:bangka.tribunnews.com+OR+site:belitung.tribunnews.com+OR+site:rri.co.id+OR+site:babelpos.id+OR+site:metrotvnews.com+OR+site:liputan6.com+OR+site:inews.id)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
+                'url' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(site:bangka.tribunnews.com+OR+site:belitung.tribunnews.com+OR+site:posbelitung.tribunnews.com+OR+site:rri.co.id+OR+site:babelpos.id+OR+site:babelpos.disway.id+OR+site:metrotvnews.com+OR+site:liputan6.com+OR+site:inews.id)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
             ],
             [
                 'name' => 'Wow Babel (News Sitemap)',
@@ -91,7 +91,7 @@ class NewsSourceSeeder extends Seeder
             [
                 'name' => 'ANTARA Babel',
                 'type' => 'rss',
-                'is_active' => true,
+                'is_active' => false,
                 'url' => 'https://babel.antaranews.com/rss/terkini.xml',
             ],
             [
@@ -135,6 +135,24 @@ class NewsSourceSeeder extends Seeder
                 'type' => 'rss',
                 'is_active' => true,
                 'url' => 'https://babel.inews.id/sitemap.xml',
+            ],
+            [
+                'name' => 'Mediaqu Babel',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://mediaqu.id/feed/',
+            ],
+            [
+                'name' => 'Kabar Bangka',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://kabarbangka.com/feed/',
+            ],
+            [
+                'name' => 'Suara Bahana',
+                'type' => 'rss',
+                'is_active' => true,
+                'url' => 'https://suarabahana.com/feed/',
             ],
             [
                 'name' => 'Berita Bangka',
@@ -188,32 +206,46 @@ class NewsSourceSeeder extends Seeder
                 'name' => 'Facebook (Bangka Barat)',
                 'type' => 'social',
                 'is_active' => false,
-                'url' => 'https://news.google.com/rss/search?q=site:facebook.com+%22Bangka+Barat%22+when:7d+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+                'url' => 'https://news.google.com/rss/search?q=site:facebook.com+%22Bangka+Barat%22+(ekonomi+OR+pemkab+OR+bupati+OR+bps+OR+pelabuhan+OR+sekolah+OR+kesehatan+OR+stunting+OR+umkm+OR+pertanian+OR+perikanan+OR+wisata+OR+infrastruktur)+when:7d+-kriminal+-polres+-ditangkap+-narkoba+-dirgahayu+-korem+-kodim&hl=id&gl=ID&ceid=ID:id',
             ],
             [
                 'name' => 'Instagram (Bangka Barat)',
                 'type' => 'social',
                 'is_active' => false,
-                'url' => 'https://news.google.com/rss/search?q=site:instagram.com+%22Bangka+Barat%22+when:7d+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+                'url' => 'https://news.google.com/rss/search?q=site:instagram.com+%22Bangka+Barat%22+when:7d+-kriminal+-polres+-ditangkap+-narkoba+-dirgahayu&hl=id&gl=ID&ceid=ID:id',
             ],
             [
                 'name' => 'YouTube (Bangka Barat)',
                 'type' => 'social',
-                'is_active' => false,
+                'is_active' => true,
                 'url' => 'https://news.google.com/rss/search?q=site:youtube.com+%22Bangka+Barat%22+(ekonomi+OR+berita+OR+pemkab+OR+BPS+OR+mentok)+when:7d+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
             ],
         ];
 
         foreach ($defaults as $src) {
-            NewsSource::updateOrCreate(
-                ['url_hash' => hash('sha256', $src['url'])],
-                [
+            $urlHash = hash('sha256', $src['url']);
+            $existing = NewsSource::query()
+                ->where('url_hash', $urlHash)
+                ->orWhere('name', $src['name'])
+                ->first();
+
+            if ($existing) {
+                $existing->update([
                     'name' => $src['name'],
                     'url' => $src['url'],
+                    'url_hash' => $urlHash,
                     'type' => $src['type'],
                     'is_active' => $src['is_active'],
-                ]
-            );
+                ]);
+            } else {
+                NewsSource::create([
+                    'name' => $src['name'],
+                    'url' => $src['url'],
+                    'url_hash' => $urlHash,
+                    'type' => $src['type'],
+                    'is_active' => $src['is_active'],
+                ]);
+            }
         }
     }
 }

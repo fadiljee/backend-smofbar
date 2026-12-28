@@ -211,6 +211,14 @@ XML;
                 'Suara Bangka'
             )
         );
+        $this->assertSame(
+            'FAKTA BERITA, BANGKA BARAT - Banjir merendam jalan penghubung',
+            NewsFetcher::cleanSummary(
+                'FAKTA BERITA, BANGKA BARAT - Banjir merendam jalan penghubung [...] Artikel Banjir Rendam Jalan pertama kali tampil pada Fakta Berita.',
+                'Banjir Rendam Jalan',
+                'Fakta Berita Babel'
+            )
+        );
     }
 
     public function test_resolves_sitemapindex_extracts_images_and_uses_news_keywords(): void

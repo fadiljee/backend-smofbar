@@ -248,8 +248,8 @@ class NewsFetcher
         'Google News (Ekonomi & Sektoral Babar)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(ekonomi+OR+inflasi+OR+timah+OR+sawit+OR+lada+OR+pertanian+OR+perikanan+OR+UMKM+OR+APBD+OR+pelabuhan+OR+dermaga)+when:7d+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
         'Google News (Sosial & Kesejahteraan Babar)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(stunting+OR+kemiskinan+OR+bansos+OR+pengangguran+OR+ketenagakerjaan+OR+pendidikan+OR+sekolah+OR+kesehatan+OR+puskesmas+OR+rsud+OR+kependudukan+OR+%22dana+desa%22)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
         'Google News (Kecamatan Babar)' => 'https://news.google.com/rss/search?q=(Jebus+OR+%22Simpang+Teritip%22+OR+%22Kecamatan+Kelapa%22+OR+Tempilang+OR+Parittiga+OR+Muntok+OR+%22Kota+Mentok%22)+%22Bangka+Barat%22+when:7d+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
-        'Google News (Pemkab & BPS Babar)' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22)+when:7d+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
-        'Google News (Portal Regional Babel)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(site:bangka.tribunnews.com+OR+site:belitung.tribunnews.com+OR+site:rri.co.id+OR+site:babelpos.id+OR+site:metrotvnews.com+OR+site:liputan6.com+OR+site:inews.id)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Pemkab & BPS Babar)' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22+OR+site:bangkabaratkab.go.id+OR+site:bangkabaratkab.bps.go.id)+when:7d+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Portal Regional Babel)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(site:bangka.tribunnews.com+OR+site:belitung.tribunnews.com+OR+site:posbelitung.tribunnews.com+OR+site:rri.co.id+OR+site:babelpos.id+OR+site:babelpos.disway.id+OR+site:metrotvnews.com+OR+site:liputan6.com+OR+site:inews.id)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
         'Wow Babel (News Sitemap)' => 'https://www.wowbabel.com/sitemap-news.xml',
         'RRI Sungailiat (Regional)' => 'https://rri.co.id/sungailiat/regional/sitemap_news.xml',
         'RRI Sungailiat (Info Pemda)' => 'https://rri.co.id/sungailiat/info-pemda/sitemap_news.xml',
@@ -264,6 +264,9 @@ class NewsFetcher
         'Detik Babel' => 'https://detikbabel.com/feed/',
         'Bangka Terkini' => 'https://bangkaterkini.id/feed/',
         'iNews Babel (News Sitemap)' => 'https://babel.inews.id/sitemap.xml',
+        'Mediaqu Babel' => 'https://mediaqu.id/feed/',
+        'Kabar Bangka' => 'https://kabarbangka.com/feed/',
+        'Suara Bahana' => 'https://suarabahana.com/feed/',
         'Mongabay Bangka Belitung' => 'https://mongabay.co.id/location/bangka-belitung/feed/',
     ];
 
@@ -594,6 +597,8 @@ class NewsFetcher
         }
 
         $summary = trim((string) preg_replace('/(?:\s*(?:Selengkapnya|Baca\s+(?:selengkapnya|juga)|Read\s+more))?\s*\bThe\s+post\s+[\s\S]*$/iu', '', $summary));
+        $summary = trim((string) preg_replace('/(?:\s*(?:\[\.\.\.\]|\[\x{2026}\]|Selengkapnya\.?))?\s*\bArtikel\s+[\s\S]*?\bpertama\s+kali\s+tampil\s+pada\s+[\s\S]*$/iu', '', $summary));
+        $summary = trim((string) preg_replace('/(?:\s*(?:\[\.\.\.\]|\[\x{2026}\]))\s*\bArtikel\b[\s\S]*$/iu', '', $summary));
         $summary = trim((string) preg_replace('/(?:\s*(?:\[\.\.\.\]|\[\x{2026}\]|Selengkapnya\.?|Baca\s+selengkapnya\.?|Read\s+more\.?))+$/iu', '', $summary));
         if ($summary === '') {
             return null;
@@ -733,7 +738,7 @@ class NewsFetcher
 
             try {
                 $response = Http::connectTimeout(4)
-                    ->timeout(8)
+                    ->timeout(10)
                     ->withOptions(['allow_redirects' => false])
                     ->withHeaders([
                         'Accept' => 'application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8',
@@ -824,7 +829,16 @@ class NewsFetcher
         $dbSources = NewsSource::query()->where('is_active', true)->orderBy('id')->get();
 
         if ($dbSources->isNotEmpty()) {
+            $seenGoogleNews = false;
             foreach ($dbSources as $src) {
+                $isGoogleNews = str_contains(strtolower((string) parse_url($src->url, PHP_URL_HOST)), 'news.google.com');
+                if ($isGoogleNews) {
+                    if ($seenGoogleNews) {
+                        usleep(500_000);
+                    }
+                    $seenGoogleNews = true;
+                }
+
                 $result = $this->fetchSingleSource($src->name, $src->url, $categories);
                 $src->update([
                     'last_fetched_at' => now(),
@@ -838,7 +852,16 @@ class NewsFetcher
             return $items;
         }
 
+        $seenGoogleNews = false;
         foreach (self::FEEDS as $defaultSource => $feedUrl) {
+            $isGoogleNews = str_contains(strtolower((string) parse_url($feedUrl, PHP_URL_HOST)), 'news.google.com');
+            if ($isGoogleNews) {
+                if ($seenGoogleNews) {
+                    usleep(500_000);
+                }
+                $seenGoogleNews = true;
+            }
+
             $result = $this->fetchSingleSource($defaultSource, $feedUrl, $categories);
             array_push($items, ...$result['items']);
         }
