@@ -6,14 +6,16 @@ use App\Http\Controllers\Controller;
 use App\Models\News;
 use App\Models\NewsArchive;
 use App\Models\NewsCategory;
+use App\Models\NewsSource;
 use App\Models\NewsSyncLog;
-use App\Services\NewsFetcher;
+use App\Services\NewsPersister;
 use App\Support\ActivityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class NewsSyncController extends Controller
 {
@@ -117,16 +119,28 @@ class NewsSyncController extends Controller
     }
 
     /**
-     * Terima push berita dari GitHub Actions saat outbound RSS server diblokir firewall.
+     * Kirim daftar sumber aktif ke worker sinkronisasi (autentikasi X-Sync-Token).
      */
-    public function ingest(Request $request): JsonResponse
+    public function syncConfig(Request $request): JsonResponse
     {
-        $expected = trim((string) config('services.news_ingest.token', ''));
-        $provided = trim((string) $request->header('X-Sync-Token', ''));
+        $this->assertValidSyncToken($request);
 
-        if ($expected === '' || $provided === '' || ! hash_equals($expected, $provided)) {
-            abort(403, 'Token sinkronisasi tidak valid.');
-        }
+        $sources = NewsSource::query()
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get(['id', 'name', 'url', 'type']);
+
+        return response()->json([
+            'data' => $sources,
+        ]);
+    }
+
+    /**
+     * Terima push berita dari worker / GitHub Actions saat outbound RSS server diblokir firewall.
+     */
+    public function ingest(Request $request, NewsPersister $persister): JsonResponse
+    {
+        $this->assertValidSyncToken($request);
 
         $data = $request->validate([
             'trigger' => ['nullable', 'string', 'max:40'],
@@ -139,9 +153,14 @@ class NewsSyncController extends Controller
             'items.*.summary' => ['nullable', 'string', 'max:2000'],
             'items.*.image_url' => ['nullable', 'url:http,https', 'max:1000'],
             'items.*.published_at' => ['nullable', 'string', 'max:64'],
+            'source_reports' => ['sometimes', 'array', 'max:100'],
+            'source_reports.*.source_id' => ['required_with:source_reports', 'integer', 'min:1'],
+            'source_reports.*.status' => ['required_with:source_reports', Rule::in(['ok', 'empty', 'failed'])],
+            'source_reports.*.items_count' => ['nullable', 'integer', 'min:0'],
+            'source_reports.*.error' => ['nullable', 'string', 'max:250'],
         ]);
 
-        $trigger = trim((string) ($data['trigger'] ?? 'github-actions')) ?: 'github-actions';
+        $trigger = mb_substr(trim((string) ($data['trigger'] ?? 'github-actions')) ?: 'github-actions', 0, 20);
         $log = NewsSyncLog::create([
             'started_at' => now(),
             'trigger' => $trigger,
@@ -152,64 +171,52 @@ class NewsSyncController extends Controller
             NewsCategory::ensureDefaults();
             $categories = NewsCategory::pluck('id', 'slug');
             $fallbackCategoryId = $categories->get('umum') ?? $categories->first();
-            $now = now();
-            $rows = [];
 
+            $normalizedItems = [];
             foreach ($data['items'] as $item) {
-                $title = trim((string) $item['title']);
-                $summary = isset($item['summary']) ? trim((string) $item['summary']) : null;
-                if ($title === '' || NewsFetcher::isCrimeNews($title.' '.($summary ?? ''))) {
-                    continue;
-                }
-
-                $url = trim((string) $item['url']);
                 $slug = Str::slug((string) ($item['category_slug'] ?? 'umum'));
-                $categoryId = $categories->get($slug) ?? $fallbackCategoryId;
-
-                try {
-                    $publishedAt = ! empty($item['published_at'])
-                        ? Carbon::parse((string) $item['published_at'])
-                        : $now;
-                } catch (\Throwable) {
-                    $publishedAt = $now;
-                }
-
-                $rows[] = [
-                    'news_category_id' => $categoryId,
-                    'title' => mb_substr($title, 0, 300),
-                    'url' => $url,
-                    'url_hash' => hash('sha256', $url),
-                    'title_hash' => hash('sha256', (string) Str::of($title)->lower()->squish()),
-                    'source' => mb_substr(trim((string) ($item['source'] ?? 'RSS')) ?: 'RSS', 0, 100),
-                    'region' => ! empty($item['region']) ? mb_substr(trim((string) $item['region']), 0, 100) : 'Bangka Barat',
-                    'summary' => $summary !== '' ? $summary : null,
-                    'image_url' => ! empty($item['image_url']) ? trim((string) $item['image_url']) : null,
-                    'published_at' => $publishedAt,
-                    'fetched_at' => $now,
-                    'created_at' => $now,
-                    'updated_at' => $now,
+                $normalizedItems[] = [
+                    'news_category_id' => $categories->get($slug) ?? $fallbackCategoryId,
+                    'title' => (string) $item['title'],
+                    'url' => (string) $item['url'],
+                    'source' => (string) ($item['source'] ?? 'RSS'),
+                    'region' => (string) ($item['region'] ?? 'Bangka Barat'),
+                    'summary' => $item['summary'] ?? null,
+                    'image_url' => $item['image_url'] ?? null,
+                    'published_at' => $item['published_at'] ?? null,
                 ];
             }
 
-            $inserted = 0;
-            foreach (array_chunk($rows, 100) as $chunk) {
-                $inserted += News::insertOrIgnore($chunk);
+            $stats = $persister->persist($normalizedItems);
+
+            if (! empty($data['source_reports'])) {
+                $now = now();
+                foreach ($data['source_reports'] as $report) {
+                    NewsSource::query()
+                        ->whereKey((int) $report['source_id'])
+                        ->update([
+                            'last_fetched_at' => $now,
+                            'last_status' => (string) $report['status'],
+                            'last_items_count' => max(0, (int) ($report['items_count'] ?? 0)),
+                            'last_error' => ! empty($report['error']) ? mb_substr((string) $report['error'], 0, 250) : null,
+                        ]);
+                }
             }
 
-            $fetchedCount = count($rows);
             $log->update([
-                'fetched' => $fetchedCount,
-                'inserted' => $inserted,
-                'skipped' => max(0, $fetchedCount - $inserted),
+                'fetched' => $stats['fetched'],
+                'inserted' => $stats['inserted'],
+                'skipped' => $stats['skipped'],
                 'status' => 'success',
                 'finished_at' => now(),
             ]);
 
             return response()->json([
-                'message' => "Ingest selesai: {$inserted} baru dari {$fetchedCount} berita.",
-                'fetched' => $fetchedCount,
-                'inserted' => $inserted,
-                'skipped' => max(0, $fetchedCount - $inserted),
+                'message' => "Ingest selesai: {$stats['inserted']} baru, {$stats['archived']} diarsipkan dari {$stats['fetched']} berita.",
+                'fetched' => $stats['fetched'],
+                'inserted' => $stats['inserted'],
+                'archived' => $stats['archived'],
+                'skipped' => $stats['skipped'],
             ]);
         } catch (\Throwable $e) {
             $log->update([
@@ -221,6 +228,16 @@ class NewsSyncController extends Controller
             return response()->json([
                 'message' => 'Ingest berita gagal: '.$e->getMessage(),
             ], 500);
+        }
+    }
+
+    private function assertValidSyncToken(Request $request): void
+    {
+        $expected = trim((string) config('services.news_ingest.token', ''));
+        $provided = trim((string) $request->header('X-Sync-Token', ''));
+
+        if ($expected === '' || $provided === '' || ! hash_equals($expected, $provided)) {
+            abort(403, 'Token sinkronisasi tidak valid.');
         }
     }
 }

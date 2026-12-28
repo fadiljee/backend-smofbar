@@ -38,7 +38,8 @@ Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:lo
 Route::post('/forgot-password', [PasswordResetController::class, 'sendLink'])->middleware('throttle:5,1');
 Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middleware('throttle:5,1');
 
-// Ingest berita otomatis dari GitHub Actions (autentikasi via header X-Sync-Token)
+// Ingest & konfigurasi berita otomatis dari worker / GitHub Actions (autentikasi via header X-Sync-Token)
+Route::get('/news/sync-config', [NewsSyncController::class, 'syncConfig'])->middleware('throttle:30,1');
 Route::post('/news/ingest', [NewsSyncController::class, 'ingest'])->middleware('throttle:10,1');
 
 // Wajib login
@@ -107,6 +108,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/nerwilis/news-sources', [NewsSourceController::class, 'index']);
     Route::post('/nerwilis/news-sources', [NewsSourceController::class, 'store']);
     Route::put('/nerwilis/news-sources/{newsSource}', [NewsSourceController::class, 'update']);
+    Route::post('/nerwilis/news-sources/{newsSource}/test', [NewsSourceController::class, 'test'])->middleware('throttle:15,1');
     Route::delete('/nerwilis/news-sources/{newsSource}', [NewsSourceController::class, 'destroy']);
 
     Route::post('/slides', [SlideController::class, 'store']);

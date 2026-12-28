@@ -91,13 +91,25 @@ class NewsSourceController extends Controller
         return response()->noContent();
     }
 
+    public function test(Request $request, NewsSource $newsSource, NewsFetcher $fetcher): JsonResponse
+    {
+        abort_unless($request->user()->isAdminOfTeam('nerwilis') || $request->user()->isAdminOfTeam('sosial'), 403);
+
+        $result = $fetcher->testSource($newsSource);
+
+        return response()->json([
+            'data' => $result,
+            'source' => $newsSource->fresh(),
+        ]);
+    }
+
     private function guessType(string $url): string
     {
         $lower = strtolower($url);
         if (str_contains($lower, '/rss') || str_contains($lower, '/feed') || str_ends_with($lower, '.xml')) {
             return 'rss';
         }
-        foreach (['instagram.com', 'facebook.com', 'fb.com', 'tiktok.com', 'x.com', 'twitter.com', 'youtube.com'] as $s) {
+        foreach (['instagram.com', 'facebook.com', 'fb.com', 'tiktok.com', 'x.com', 'twitter.com', 'youtube.com', 't.me', 'telegram.me'] as $s) {
             if (str_contains($lower, $s)) {
                 return 'social';
             }
