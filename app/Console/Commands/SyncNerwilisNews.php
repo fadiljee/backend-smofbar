@@ -2,11 +2,10 @@
 
 namespace App\Console\Commands;
 
-use App\Models\News;
 use App\Models\NewsSyncLog;
 use App\Services\NewsFetcher;
+use App\Services\NewsPersister;
 use Illuminate\Console\Command;
-use Illuminate\Support\Str;
 
 class SyncNerwilisNews extends Command
 {
@@ -14,48 +13,29 @@ class SyncNerwilisNews extends Command
 
     protected $description = 'Sinkronisasi berita regional Bangka Barat untuk Nerwilis';
 
-    public function handle(NewsFetcher $fetcher): int
+    public function handle(NewsFetcher $fetcher, NewsPersister $persister): int
     {
         $log = NewsSyncLog::create([
             'started_at' => now(),
-            'trigger' => (string) $this->option('trigger'),
+            'trigger' => mb_substr((string) $this->option('trigger'), 0, 20),
             'status' => 'running',
         ]);
 
         try {
             $items = $fetcher->fetch();
-            $inserted = 0;
-
-            foreach (array_chunk($items, 100) as $chunk) {
-                $now = now();
-                $rows = array_map(fn (array $i) => [
-                    'news_category_id' => $i['category_id'] ?? null,
-                    'title' => mb_substr($i['title'], 0, 300),
-                    'url' => $i['url'],
-                    'url_hash' => hash('sha256', $i['url']),
-                    'title_hash' => hash('sha256', (string) Str::of($i['title'])->lower()->squish()),
-                    'source' => mb_substr((string) ($i['source'] ?? 'RSS'), 0, 100),
-                    'region' => $i['region'] ?? null,
-                    'summary' => $i['summary'] ?? null,
-                    'image_url' => $i['image_url'] ?? null,
-                    'published_at' => $i['published_at'],
-                    'fetched_at' => $now,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ], $chunk);
-
-                $inserted += News::insertOrIgnore($rows);
-            }
+            $stats = $persister->persist($items);
 
             $log->update([
-                'fetched' => count($items),
-                'inserted' => $inserted,
-                'skipped' => count($items) - $inserted,
+                'fetched' => $stats['fetched'],
+                'inserted' => $stats['inserted'],
+                'skipped' => $stats['skipped'],
                 'status' => 'success',
                 'finished_at' => now(),
             ]);
 
-            $this->info("Sinkronisasi selesai: {$inserted} baru dari ".count($items).' berita.');
+            $this->info(
+                "Sinkronisasi selesai: {$stats['inserted']} baru, {$stats['archived']} diarsipkan, {$stats['skipped']} dilewati dari {$stats['fetched']} berita."
+            );
         } catch (\Throwable $e) {
             $log->update([
                 'status' => 'failed',

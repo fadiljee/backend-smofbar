@@ -5,14 +5,39 @@ namespace App\Services;
 use App\Models\NewsCategory;
 use App\Models\NewsSource;
 use Carbon\Carbon;
+use DOMDocument;
+use DOMXPath;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use SimpleXMLElement;
 
 class NewsFetcher
 {
+    public const MAX_SYNC_AGE_DAYS = 14;
+
+    private const USER_AGENT = 'SMOFBAR-NewsBot/1.0 (+BPS Bangka Barat)';
+
+    private const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
+
+    private const TRACKING_QUERY_PARAMS = [
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'utm_term',
+        'utm_content',
+        'utm_id',
+        'fbclid',
+        'gclid',
+        'igshid',
+        'mc_cid',
+        'mc_eid',
+        'ref',
+    ];
+
     /**
      * Lokasi spesifik Bangka Barat yang tidak ambigu (word-boundary match).
+     * Seluruh kawasan pelabuhan Mentok dipetakan ke "Mentok" agar selaras filter frontend.
      *
      * @var array<string, string>
      */
@@ -20,10 +45,11 @@ class NewsFetcher
         'simpang teritip' => 'Simpang Teritip',
         'parittiga' => 'Parittiga',
         'parit tiga' => 'Parittiga',
-        'tanjungkalian' => 'Tanjungkalian',
-        'tanjung kalian' => 'Tanjungkalian',
-        'tanjungular' => 'Tanjungular',
-        'tanjung ular' => 'Tanjungular',
+        'tanjungkalian' => 'Mentok',
+        'tanjung kalian' => 'Mentok',
+        'tanjungular' => 'Mentok',
+        'tanjung ular' => 'Mentok',
+        'belo laut' => 'Mentok',
         'tempilang' => 'Tempilang',
         'jebus' => 'Jebus',
         'muntok' => 'Mentok',
@@ -34,6 +60,8 @@ class NewsFetcher
         'kecamatan kelapa' => 'Kelapa',
         'kec. kelapa' => 'Kelapa',
         'kelurahan kelapa' => 'Kelapa',
+        'desa kelapa' => 'Kelapa',
+        'pasar kelapa' => 'Kelapa',
     ];
 
     /**
@@ -44,6 +72,7 @@ class NewsFetcher
         'kelapa sawit',
         'kelapa gading',
         'kelapa dua',
+        'kelapa kampit',
         'tempurung kelapa',
         'minyak kelapa',
         'buah kelapa',
@@ -63,6 +92,26 @@ class NewsFetcher
         'kelapa hijau',
     ];
 
+    /**
+     * Pola daerah tetangga / luar cakupan yang ditolak jika judul tidak menyebut Bangka Barat.
+     */
+    private const NEIGHBORING_REGENCY_PATTERNS = [
+        '/\bpangkal\s?pinang\b/u',
+        '/\bsungailiat\b/u',
+        '/\bkoba\b/u',
+        '/\btoboali\b/u',
+        '/\bbelitung\b/u',
+        '/\bbeltim\b/u',
+        '/\bbelitung\s+timur\b/u',
+        '/\bmanggar\b/u',
+        '/\btanjung\s?pandan\b/u',
+        '/\bbangka\s+tengah\b/u',
+        '/\bbangka\s+selatan\b/u',
+        '/\bkelapa\s+kampit\b/u',
+        '/\bkelapa\s+gading\b/u',
+        '/\bkelapa\s+dua\b/u',
+    ];
+
     private const CRIME_KEYWORDS = [
         'kriminal',
         'kejahatan',
@@ -72,9 +121,15 @@ class NewsFetcher
         'membunuh',
         'dibunuh',
         'bunuh diri',
+        'pembacokan',
+        'bacok',
+        'penikaman',
+        'ditikam',
         'pencurian',
+        'pencuri',
         'mencuri',
         'dicuri',
+        'maling',
         'curanmor',
         'begal',
         'perampokan',
@@ -83,6 +138,8 @@ class NewsFetcher
         'penggelapan',
         'narkoba',
         'narkotika',
+        'bandar narkoba',
+        'kurir sabu',
         'sabu',
         'ganja',
         'penganiayaan',
@@ -93,11 +150,13 @@ class NewsFetcher
         'jambret',
         'pemerkosaan',
         'pencabulan',
+        'sodomi',
         'asusila',
         'kdrt',
         'tersangka',
         'terdakwa',
         'ditangkap',
+        'ditahan',
         'diringkus',
         'ringkus',
         'satreskrim',
@@ -105,57 +164,34 @@ class NewsFetcher
         'polres',
         'polsek',
         'polda',
+        'polisi',
         'penjara',
         'lapas',
+        'rutan',
         'tahanan',
         'buronan',
         'korupsi',
+        'tipikor',
         'pungli',
         'perjudian',
         'judi',
         'penyelundupan',
         'vonis',
         'mayat',
+        'ditemukan tewas',
+        'ditemukan meninggal',
+        'tidak bernyawa',
+        'tewas mengenaskan',
     ];
 
-    private const FEEDS = [
-        // Portal Berita & Agregasi Regional Bangka Barat
-        'Google News (Bangka Barat)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+OR+Muntok+OR+%22Kota+Mentok%22+OR+%22Pelabuhan+Mentok%22+OR+Parittiga+OR+Tempilang+OR+Jebus+OR+%22Simpang+Teritip%22+-kriminal+-polres+-ditangkap+-narkoba+-pencurian+-pembunuhan+-tersangka&hl=id&gl=ID&ceid=ID:id',
-        'Google News (Ekonomi & Sektoral Babar)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(ekonomi+OR+inflasi+OR+timah+OR+sawit+OR+lada+OR+pertanian+OR+perikanan+OR+UMKM+OR+APBD)+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
-        'Google News (Kecamatan Babar)' => 'https://news.google.com/rss/search?q=(Jebus+OR+%22Simpang+Teritip%22+OR+%22Kecamatan+Kelapa%22+OR+Tempilang+OR+Parittiga+OR+Muntok+OR+%22Kota+Mentok%22)+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
-        'Google News (Pemkab & BPS Babar)' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22)+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
-        'ANTARA Babel' => 'https://babel.antaranews.com/rss/terkini.xml',
-        'Berita Bangka' => 'https://beritabangka.com/feed/',
-        'Mongabay Indonesia' => 'https://www.mongabay.co.id/feed/',
-
-        // Media Sosial Publik (terindeks via Google News RSS)
-        'Facebook (Bangka Barat)' => 'https://news.google.com/rss/search?q=site:facebook.com+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
-        'Instagram (Bangka Barat)' => 'https://news.google.com/rss/search?q=site:instagram.com+%22Bangka+Barat%22+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
-        'YouTube (Bangka Barat)' => 'https://news.google.com/rss/search?q=site:youtube.com+%22Bangka+Barat%22+(ekonomi+OR+berita+OR+pemkab+OR+BPS+OR+mentok)+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
+    private const NOISE_TITLE_PATTERNS = [
+        '/^photo(?:s)?\s+by\b/i',
+        '/^reel\s+by\b/i',
+        '/^video\s+by\b/i',
+        '/^(bps\s+kabupaten\s+bangka\s+barat|diskominfo\s+bangka\s+barat|pemkab\s+bangka\s+barat)$/i',
+        '/^halo\s+sobat\b/i',
+        '/\bmengucapkan\s+selamat\s+(merayakan\s+hari|hari\s+raya|tahun\s+baru|natal|idul\s*fitri|idul\s*adha)\b/i',
     ];
-
-    /**
-     * Daftar kata kunci berita kriminal/kejahatan yang dikecualikan dari Nerwilis.
-     *
-     * @return array<int, string>
-     */
-    public static function crimeKeywords(): array
-    {
-        return self::CRIME_KEYWORDS;
-    }
-
-    public static function isCrimeNews(string $text): bool
-    {
-        $lower = Str::lower($text);
-
-        foreach (self::CRIME_KEYWORDS as $keyword) {
-            if (str_contains($lower, $keyword)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     private const SOCIAL_HOSTS = [
         'instagram.com',
@@ -164,313 +200,21 @@ class NewsFetcher
         'tiktok.com',
         'x.com',
         'twitter.com',
-        'youtube.com',
+    ];
+
+    private const FEEDS = [
+        'Google News (Bangka Barat)' => 'https://news.google.com/rss/search?q=(%22Bangka+Barat%22+OR+Muntok+OR+%22Kota+Mentok%22+OR+%22Pelabuhan+Mentok%22+OR+Parittiga+OR+Tempilang+OR+Jebus+OR+%22Simpang+Teritip%22)+when:7d+-kriminal+-polres+-polsek+-ditangkap+-narkoba+-pencurian+-pembunuhan+-tersangka&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Ekonomi & Sektoral Babar)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(ekonomi+OR+inflasi+OR+timah+OR+sawit+OR+lada+OR+pertanian+OR+perikanan+OR+UMKM+OR+APBD+OR+pelabuhan+OR+dermaga)+when:7d+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Sosial & Kesejahteraan Babar)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(stunting+OR+kemiskinan+OR+bansos+OR+pengangguran+OR+ketenagakerjaan+OR+pendidikan+OR+sekolah+OR+kesehatan+OR+puskesmas+OR+rsud+OR+kependudukan+OR+%22dana+desa%22)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Kecamatan Babar)' => 'https://news.google.com/rss/search?q=(Jebus+OR+%22Simpang+Teritip%22+OR+%22Kecamatan+Kelapa%22+OR+Tempilang+OR+Parittiga+OR+Muntok+OR+%22Kota+Mentok%22)+%22Bangka+Barat%22+when:7d+-kriminal+-polres+-ditangkap+-narkoba&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Pemkab & BPS Babar)' => 'https://news.google.com/rss/search?q=(%22Pemkab+Bangka+Barat%22+OR+%22Bupati+Bangka+Barat%22+OR+%22BPS+Bangka+Barat%22+OR+%22DPRD+Bangka+Barat%22)+when:7d+-kriminal+-polres&hl=id&gl=ID&ceid=ID:id',
+        'Google News (Portal Regional Babel)' => 'https://news.google.com/rss/search?q=%22Bangka+Barat%22+(site:bangka.tribunnews.com+OR+site:belitung.tribunnews.com+OR+site:rri.co.id+OR+site:babelpos.id+OR+site:metrotvnews.com+OR+site:liputan6.com+OR+site:inews.id)+when:7d+-kriminal+-polres+-ditangkap&hl=id&gl=ID&ceid=ID:id',
+        'Mongabay Bangka Belitung' => 'https://mongabay.co.id/location/bangka-belitung/feed/',
     ];
 
     /**
-     * Validasi URL publik yang aman (mencegah SSRF ke localhost / IP privat).
-     */
-    public static function isSafePublicUrl(string $url): bool
-    {
-        $parts = parse_url($url);
-        if (! is_array($parts)) {
-            return false;
-        }
-
-        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-        $host = strtolower((string) ($parts['host'] ?? ''));
-
-        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
-            return false;
-        }
-
-        if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
-            return false;
-        }
-
-        $hostClean = trim($host, '[]');
-        if (filter_var($hostClean, FILTER_VALIDATE_IP)) {
-            return filter_var($hostClean, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
-        }
-
-        $records = @dns_get_record($hostClean, DNS_A | DNS_AAAA);
-        if (! is_array($records) || $records === []) {
-            return false;
-        }
-
-        foreach ($records as $rec) {
-            $ip = $rec['ip'] ?? $rec['ipv6'] ?? null;
-            if (! is_string($ip) || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * Ambil berita dari sumber RSS/portal/sosmed aktif di DB (fallback ke FEEDS bawaan).
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    public function fetch(): array
-    {
-        NewsCategory::ensureDefaults();
-        $categories = NewsCategory::pluck('id', 'slug');
-        $items = [];
-
-        $dbSources = NewsSource::query()->where('is_active', true)->orderBy('id')->get();
-
-        if ($dbSources->isNotEmpty()) {
-            foreach ($dbSources as $src) {
-                $result = $this->fetchSingleSource($src->name, $src->url, $categories);
-                $src->update([
-                    'last_fetched_at' => now(),
-                    'last_status' => $result['status'],
-                    'last_error' => $result['error'],
-                    'last_items_count' => count($result['items']),
-                ]);
-                array_push($items, ...$result['items']);
-            }
-
-            return $items;
-        }
-
-        foreach (self::FEEDS as $defaultSource => $feedUrl) {
-            $result = $this->fetchSingleSource($defaultSource, $feedUrl, $categories);
-            array_push($items, ...$result['items']);
-        }
-
-        return $items;
-    }
-
-    /**
-     * @return array{status: string, error: ?string, items: array<int, array<string, mixed>>}
-     */
-    private function fetchSingleSource(string $defaultSource, string $rawUrl, Collection $categories): array
-    {
-        if (! self::isSafePublicUrl($rawUrl)) {
-            return ['status' => 'failed', 'error' => 'URL tidak diizinkan (non-publik).', 'items' => []];
-        }
-
-        try {
-            $targetUrl = $this->resolveFeedUrl($rawUrl);
-            if (! self::isSafePublicUrl($targetUrl)) {
-                return ['status' => 'failed', 'error' => 'URL feed hasil resolve tidak aman.', 'items' => []];
-            }
-
-            $response = Http::timeout(10)
-                ->withOptions(['allow_redirects' => false])
-                ->withUserAgent('SMOFBAR-NewsBot/1.0 (+BPS Bangka Barat)')
-                ->get($targetUrl);
-
-            if (! $response->successful()) {
-                return ['status' => 'failed', 'error' => 'HTTP '.$response->status(), 'items' => []];
-            }
-
-            $body = $response->body();
-            $xml = @simplexml_load_string($body, 'SimpleXMLElement', LIBXML_NOCDATA | LIBXML_NONET);
-
-            // Jika bukan XML feed langsung (mis. halaman portal HTML), coba auto-discover <link rel="alternate"> atau fallback Google News site:
-            if (! $xml || (! isset($xml->channel->item) && ! isset($xml->entry))) {
-                $discovered = $this->discoverFeedFromHtml($body, $targetUrl);
-                $fallbackUrl = $discovered ?: $this->buildGoogleNewsSiteFeed($rawUrl);
-
-                if (! self::isSafePublicUrl($fallbackUrl)) {
-                    return ['status' => 'failed', 'error' => 'Feed RSS tidak ditemukan.', 'items' => []];
-                }
-
-                $retry = Http::timeout(10)
-                    ->withOptions(['allow_redirects' => false])
-                    ->withUserAgent('SMOFBAR-NewsBot/1.0 (+BPS Bangka Barat)')
-                    ->get($fallbackUrl);
-
-                if (! $retry->successful()) {
-                    return ['status' => 'failed', 'error' => 'Fallback HTTP '.$retry->status(), 'items' => []];
-                }
-
-                $xml = @simplexml_load_string($retry->body(), 'SimpleXMLElement', LIBXML_NOCDATA | LIBXML_NONET);
-                if (! $xml || (! isset($xml->channel->item) && ! isset($xml->entry))) {
-                    return ['status' => 'empty', 'error' => 'Format feed tidak dikenali.', 'items' => []];
-                }
-            }
-
-            $entries = isset($xml->channel->item) ? $xml->channel->item : $xml->entry;
-            $collected = [];
-
-            foreach ($entries as $entry) {
-                $title = trim(html_entity_decode(strip_tags((string) $entry->title), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-
-                // Dukung RSS <link>text</link> dan Atom <link href="..."/>
-                $url = trim((string) $entry->link);
-                if ($url === '' && isset($entry->link['href'])) {
-                    $url = trim((string) $entry->link['href']);
-                }
-
-                $rawDesc = isset($entry->description) ? (string) $entry->description : (string) ($entry->summary ?? $entry->content ?? '');
-                $summary = trim(html_entity_decode(strip_tags($rawDesc), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-
-                if ($title === '' || $url === '') {
-                    continue;
-                }
-
-                if (self::isCrimeNews($title.' '.$summary)) {
-                    continue;
-                }
-
-                $region = $this->detectRegion($title.' '.$summary);
-                if ($region === null) {
-                    continue;
-                }
-
-                $source = isset($entry->source) && trim((string) $entry->source) !== ''
-                    ? trim((string) $entry->source)
-                    : $defaultSource;
-
-                $publishedAt = now();
-                $rawDate = trim((string) ($entry->pubDate ?? $entry->published ?? $entry->updated ?? ''));
-                if ($rawDate !== '') {
-                    try {
-                        $publishedAt = Carbon::parse($rawDate)->setTimezone(config('app.timezone', 'Asia/Jakarta'));
-                    } catch (\Throwable) {
-                        $publishedAt = now();
-                    }
-                }
-
-                $categorySlug = $this->classifyCategory($title.' '.$summary);
-
-                $collected[] = [
-                    'category_id' => $categories[$categorySlug] ?? $categories['umum'] ?? null,
-                    'title' => $title,
-                    'url' => $url,
-                    'source' => mb_substr($source, 0, 100),
-                    'region' => $region,
-                    'summary' => $summary !== '' ? $summary : null,
-                    'published_at' => $publishedAt,
-                ];
-            }
-
-            return [
-                'status' => count($collected) > 0 ? 'ok' : 'empty',
-                'error' => null,
-                'items' => $collected,
-            ];
-        } catch (\Throwable $e) {
-            return [
-                'status' => 'failed',
-                'error' => mb_substr($e->getMessage(), 0, 250),
-                'items' => [],
-            ];
-        }
-    }
-
-    private function resolveFeedUrl(string $rawUrl): string
-    {
-        $parts = parse_url($rawUrl);
-        $host = strtolower(preg_replace('/^www\./', '', (string) ($parts['host'] ?? '')));
-        $path = trim((string) ($parts['path'] ?? ''), '/');
-
-        // YouTube RSS resmi sudah valid
-        if ($host === 'youtube.com' && str_starts_with($path, 'feeds/videos.xml')) {
-            return $rawUrl;
-        }
-
-        // Link sosmed langsung -> ubah ke Google News RSS site:<host>/<handle> agar stabil di shared hosting
-        foreach (self::SOCIAL_HOSTS as $socialHost) {
-            if ($host === $socialHost || str_ends_with($host, '.'.$socialHost)) {
-                return $this->buildGoogleNewsSiteFeed($rawUrl);
-            }
-        }
-
-        return $rawUrl;
-    }
-
-    private function buildGoogleNewsSiteFeed(string $rawUrl): string
-    {
-        $parts = parse_url($rawUrl);
-        $host = strtolower(preg_replace('/^www\./', '', (string) ($parts['host'] ?? '')));
-        $path = trim((string) ($parts['path'] ?? ''), '/');
-        $firstSegment = $path !== '' ? explode('/', $path)[0] : '';
-
-        $siteQuery = ($firstSegment !== '' && ! str_contains($firstSegment, '.'))
-            ? "site:{$host}/{$firstSegment}"
-            : "site:{$host}";
-
-        $query = urlencode("{$siteQuery} \"Bangka Barat\" -kriminal -polres -ditangkap -narkoba");
-
-        return "https://news.google.com/rss/search?q={$query}&hl=id&gl=ID&ceid=ID:id";
-    }
-
-    private function discoverFeedFromHtml(string $html, string $baseUrl): ?string
-    {
-        if (! preg_match_all('/<link[^>]+rel=["\']alternate["\'][^>]*>/i', $html, $matches)) {
-            return null;
-        }
-
-        foreach ($matches[0] as $tag) {
-            if (! preg_match('/type=["\']application\/(rss|atom)\+xml["\']/i', $tag)) {
-                continue;
-            }
-            if (! preg_match('/href=["\']([^"\']+)["\']/i', $tag, $hrefMatch)) {
-                continue;
-            }
-
-            $href = html_entity_decode(trim($hrefMatch[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            if ($href === '') {
-                continue;
-            }
-
-            if (str_starts_with($href, 'http://') || str_starts_with($href, 'https://')) {
-                return $href;
-            }
-
-            $base = parse_url($baseUrl);
-            if (! empty($base['scheme']) && ! empty($base['host'])) {
-                $prefix = $base['scheme'].'://'.$base['host'];
-
-                return str_starts_with($href, '/') ? $prefix.$href : $prefix.'/'.$href;
-            }
-        }
-
-        return null;
-    }
-
-    public function detectRegion(string $text): ?string
-    {
-        $lower = Str::lower($text);
-
-        // 1. Cek lokasi spesifik Bangka Barat yang tidak ambigu
-        foreach (self::UNAMBIGUOUS_REGIONS as $keyword => $regionLabel) {
-            if (preg_match('/\b'.preg_quote($keyword, '/').'\b/u', $lower) === 1) {
-                return $regionLabel;
-            }
-        }
-
-        // 2. Cek apakah berita benar-benar menyebut wilayah Bangka Barat
-        $hasBangkaBarat = preg_match('/\bbangka\s+barat\b/u', $lower) === 1
-            || (preg_match('/\bbabar\b/u', $lower) === 1 && preg_match('/\b(bangka|babel|belitung)\b/u', $lower) === 1);
-
-        if (! $hasBangkaBarat) {
-            return null;
-        }
-
-        // 3. Jika sudah pasti konteks Bangka Barat, cek sub-wilayah ambigu (Kelapa / Mentok) secara aman
-        $cleanedForKelapa = str_replace(self::NON_REGION_KELAPA_PHRASES, '', $lower);
-        if (preg_match('/\b(kec\.?\s*kelapa|kecamatan\s+kelapa|desa\s+kelapa|pasar\s+kelapa|di\s+kelapa)\b/u', $cleanedForKelapa) === 1) {
-            return 'Kelapa';
-        }
-
-        if (preg_match('/\bmentok\b/u', $lower) === 1) {
-            return 'Mentok';
-        }
-
-        return 'Bangka Barat';
-    }
-
-    /**
      * Daftar kata kunci kategori berbasis word-boundary agar tidak salah cocok
-     * terhadap imbuhan bahasa Indonesia (mis. "diberikan"/"menyajikan" != "ikan",
-     * "Belo Laut" != "laut", "teladan" != "lada").
+     * terhadap imbuhan bahasa Indonesia.
      *
      * @var array<string, array<int, string>>
      */
@@ -540,6 +284,15 @@ class NewsFetcher
             '/\bhotel\b/u',
             '/\btpk\b/u',
             '/\btpid\b/u',
+            '/\bpelabuhan\b/u',
+            '/\bdermaga\b/u',
+            '/\bpenumpang\b/u',
+            '/\bkapal\b/u',
+            '/\blogistik\b/u',
+            '/\basdp\b/u',
+            '/\btransportasi\b/u',
+            '/\bpelindo\b/u',
+            '/\bbandara\b/u',
         ],
         'lingkungan' => [
             '/\blingkungan\b/u',
@@ -651,7 +404,6 @@ class NewsFetcher
             '/\bperempuan\s+dan\s+anak\b/u',
             '/\bkorban\s+bencana\b/u',
             '/\bbakti\s+sosial\b/u',
-            '/\bposyandu\b/u',
         ],
         'pemerintahan' => [
             '/\bpemkab\b/u',
@@ -672,9 +424,944 @@ class NewsFetcher
         ],
     ];
 
+    /**
+     * @var \Closure(string): bool
+     */
+    private \Closure $urlValidator;
+
+    public function __construct(?callable $urlValidator = null)
+    {
+        $this->urlValidator = $urlValidator !== null
+            ? \Closure::fromCallable($urlValidator)
+            : \Closure::fromCallable([self::class, 'isSafePublicUrl']);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function crimeKeywords(): array
+    {
+        return self::CRIME_KEYWORDS;
+    }
+
+    public static function isCrimeNews(string $text): bool
+    {
+        $lower = Str::lower(self::cleanText($text));
+
+        foreach (self::CRIME_KEYWORDS as $keyword) {
+            if (str_contains($lower, $keyword)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function isNoiseTitle(string $title): bool
+    {
+        $cleaned = self::cleanText($title);
+        if ($cleaned === '' || mb_strlen($cleaned) < 12) {
+            return true;
+        }
+
+        foreach (self::NOISE_TITLE_PATTERNS as $pattern) {
+            if (preg_match($pattern, $cleaned) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function cleanText(string $value): string
+    {
+        $decoded = html_entity_decode(strip_tags($value), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $normalized = str_replace(["\xC2\xA0", "\u{200B}"], ' ', $decoded);
+
+        return trim((string) preg_replace('/\s+/u', ' ', $normalized));
+    }
+
+    public static function cleanTitle(string $rawTitle, string $source = ''): string
+    {
+        $title = self::cleanText($rawTitle);
+        $sourceClean = self::cleanText($source);
+
+        if ($sourceClean !== '') {
+            $suffix = ' - '.$sourceClean;
+            if (str_ends_with(Str::lower($title), Str::lower($suffix))) {
+                $title = trim(mb_substr($title, 0, mb_strlen($title) - mb_strlen($suffix)));
+            }
+        }
+
+        // Fallback untuk format Google News: "Judul Berita - Nama Media"
+        $title = (string) preg_replace('/\s+-\s+[^-]{2,60}$/u', '', $title);
+
+        return trim($title);
+    }
+
+    public static function cleanSummary(string $rawSummary, string $title, string $source = ''): ?string
+    {
+        $summary = self::cleanText($rawSummary);
+        if ($summary === '') {
+            return null;
+        }
+
+        $sourceClean = self::cleanText($source);
+        if ($sourceClean !== '') {
+            $escaped = preg_quote($sourceClean, '/');
+            $summary = trim((string) preg_replace('/(?:\s*[-|]\s*|\s+)'.$escaped.'$/iu', '', $summary));
+        }
+
+        $titleKey = self::normalizeComparisonKey($title);
+        $summaryKey = self::normalizeComparisonKey($summary);
+
+        if ($summaryKey === '' || $summaryKey === $titleKey) {
+            return null;
+        }
+
+        if ($titleKey !== '' && str_starts_with($summaryKey, $titleKey) && mb_strlen($summaryKey) - mb_strlen($titleKey) < 20) {
+            return null;
+        }
+
+        return mb_strlen($summary) > 280
+            ? rtrim(mb_substr($summary, 0, 277)).'...'
+            : $summary;
+    }
+
+    public static function normalizeUrl(string $url): string
+    {
+        $trimmed = trim($url);
+        $parts = parse_url($trimmed);
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return $trimmed;
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        $host = strtolower($parts['host']);
+        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+        $path = $parts['path'] ?? '';
+
+        $queryString = '';
+        if (! empty($parts['query'])) {
+            parse_str($parts['query'], $params);
+            foreach (self::TRACKING_QUERY_PARAMS as $param) {
+                unset($params[$param]);
+            }
+            if ($params !== []) {
+                ksort($params);
+                $queryString = '?'.http_build_query($params);
+            }
+        }
+
+        return "{$scheme}://{$host}{$port}{$path}{$queryString}";
+    }
+
+    public static function computeTitleHash(string $title): string
+    {
+        $key = self::normalizeComparisonKey($title);
+        if ($key === '') {
+            $key = (string) Str::of($title)->lower()->squish();
+        }
+
+        return hash('sha256', $key);
+    }
+
+    private static function normalizeComparisonKey(string $text): string
+    {
+        return (string) preg_replace('/[^\p{L}\p{N}]+/u', '', Str::lower(self::cleanText($text)));
+    }
+
+    /**
+     * Validasi URL publik yang aman (mencegah SSRF ke localhost / IP privat).
+     */
+    public static function isSafePublicUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (! is_array($parts)) {
+            return false;
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+            return false;
+        }
+
+        if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+            return false;
+        }
+
+        $hostClean = trim($host, '[]');
+        if (filter_var($hostClean, FILTER_VALIDATE_IP)) {
+            return filter_var($hostClean, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        }
+
+        $records = @dns_get_record($hostClean, DNS_A | DNS_AAAA);
+        if (! is_array($records) || $records === []) {
+            return false;
+        }
+
+        foreach ($records as $rec) {
+            $ip = $rec['ip'] ?? $rec['ipv6'] ?? null;
+            if (! is_string($ip) || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function isAllowedUrl(string $url): bool
+    {
+        return (bool) ($this->urlValidator)($url);
+    }
+
+    /**
+     * HTTP GET aman terhadap SSRF: redirect diikuti manual maks 3 hop
+     * dan setiap URL tujuan divalidasi ulang sebelum request.
+     *
+     * @return array{ok: bool, status: int, body: string, url: string, error: ?string}
+     */
+    public function safeGet(string $url, int $maxRedirects = 3): array
+    {
+        $currentUrl = trim($url);
+
+        for ($hop = 0; $hop <= $maxRedirects; $hop++) {
+            if (! $this->isAllowedUrl($currentUrl)) {
+                return [
+                    'ok' => false,
+                    'status' => 0,
+                    'body' => '',
+                    'url' => $currentUrl,
+                    'error' => 'URL tidak diizinkan (non-publik atau gagal resolusi DNS).',
+                ];
+            }
+
+            try {
+                $response = Http::connectTimeout(4)
+                    ->timeout(8)
+                    ->withOptions(['allow_redirects' => false])
+                    ->withHeaders([
+                        'Accept' => 'application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8',
+                    ])
+                    ->withUserAgent(self::USER_AGENT)
+                    ->get($currentUrl);
+            } catch (\Throwable $e) {
+                return [
+                    'ok' => false,
+                    'status' => 0,
+                    'body' => '',
+                    'url' => $currentUrl,
+                    'error' => mb_substr($e->getMessage(), 0, 220),
+                ];
+            }
+
+            $status = $response->status();
+            if (in_array($status, self::REDIRECT_STATUSES, true)) {
+                $location = trim((string) $response->header('Location'));
+                if ($location === '') {
+                    return [
+                        'ok' => false,
+                        'status' => $status,
+                        'body' => '',
+                        'url' => $currentUrl,
+                        'error' => "HTTP {$status} tanpa header Location.",
+                    ];
+                }
+
+                if ($hop === $maxRedirects) {
+                    return [
+                        'ok' => false,
+                        'status' => $status,
+                        'body' => '',
+                        'url' => $currentUrl,
+                        'error' => "Terlalu banyak redirect (maks {$maxRedirects} hop).",
+                    ];
+                }
+
+                $currentUrl = $this->resolveRelativeUrl($location, $currentUrl);
+
+                continue;
+            }
+
+            if (! $response->successful()) {
+                return [
+                    'ok' => false,
+                    'status' => $status,
+                    'body' => '',
+                    'url' => $currentUrl,
+                    'error' => "HTTP {$status}",
+                ];
+            }
+
+            return [
+                'ok' => true,
+                'status' => $status,
+                'body' => $response->body(),
+                'url' => $currentUrl,
+                'error' => null,
+            ];
+        }
+
+        return [
+            'ok' => false,
+            'status' => 0,
+            'body' => '',
+            'url' => $currentUrl,
+            'error' => 'Gagal mengambil URL.',
+        ];
+    }
+
+    /**
+     * Ambil berita dari sumber aktif di DB (fallback ke FEEDS bawaan).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function fetch(): array
+    {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(120);
+        }
+
+        NewsCategory::ensureDefaults();
+        $categories = NewsCategory::pluck('id', 'slug');
+        $items = [];
+
+        $dbSources = NewsSource::query()->where('is_active', true)->orderBy('id')->get();
+
+        if ($dbSources->isNotEmpty()) {
+            foreach ($dbSources as $src) {
+                $result = $this->fetchSingleSource($src->name, $src->url, $categories);
+                $src->update([
+                    'last_fetched_at' => now(),
+                    'last_status' => $result['status'],
+                    'last_error' => $result['error'],
+                    'last_items_count' => count($result['items']),
+                ]);
+                array_push($items, ...$result['items']);
+            }
+
+            return $items;
+        }
+
+        foreach (self::FEEDS as $defaultSource => $feedUrl) {
+            $result = $this->fetchSingleSource($defaultSource, $feedUrl, $categories);
+            array_push($items, ...$result['items']);
+        }
+
+        return $items;
+    }
+
+    /**
+     * Uji satu sumber berita, simpan status terbarunya, dan kembalikan sampel hasil.
+     *
+     * @return array{status: string, error: ?string, resolved_url: string, items_count: int, sample: array<int, array<string, mixed>>}
+     */
+    public function testSource(NewsSource $source): array
+    {
+        NewsCategory::ensureDefaults();
+        $categories = NewsCategory::pluck('id', 'slug');
+        $slugById = $categories->flip();
+
+        $result = $this->fetchSingleSource($source->name, $source->url, $categories);
+
+        $source->update([
+            'last_fetched_at' => now(),
+            'last_status' => $result['status'],
+            'last_error' => $result['error'],
+            'last_items_count' => count($result['items']),
+        ]);
+
+        $sample = array_map(static function (array $item) use ($slugById): array {
+            $published = $item['published_at'] ?? null;
+
+            return [
+                'title' => $item['title'],
+                'region' => $item['region'],
+                'category' => $slugById->get($item['category_id'], 'umum'),
+                'source' => $item['source'],
+                'published_at' => $published instanceof Carbon ? $published->toIso8601String() : (string) $published,
+            ];
+        }, array_slice($result['items'], 0, 5));
+
+        return [
+            'status' => $result['status'],
+            'error' => $result['error'],
+            'resolved_url' => $result['resolved_url'],
+            'items_count' => count($result['items']),
+            'sample' => $sample,
+        ];
+    }
+
+    /**
+     * @return array{status: string, error: ?string, resolved_url: string, items: array<int, array<string, mixed>>}
+     */
+    public function fetchSingleSource(string $defaultSource, string $rawUrl, Collection $categories): array
+    {
+        $rawUrl = trim($rawUrl);
+        if (! $this->isAllowedUrl($rawUrl)) {
+            return [
+                'status' => 'failed',
+                'error' => 'URL tidak diizinkan (non-publik).',
+                'resolved_url' => $rawUrl,
+                'items' => [],
+            ];
+        }
+
+        try {
+            $telegramChannel = $this->extractTelegramChannel($rawUrl);
+            if ($telegramChannel !== null) {
+                return $this->fetchTelegramChannel($telegramChannel, $defaultSource, $categories);
+            }
+
+            $targetUrl = $this->resolveFeedUrl($rawUrl);
+            $resp = $this->safeGet($targetUrl);
+
+            if (! $resp['ok']) {
+                return [
+                    'status' => 'failed',
+                    'error' => $resp['error'] ?? 'Gagal mengakses sumber.',
+                    'resolved_url' => $resp['url'],
+                    'items' => [],
+                ];
+            }
+
+            $finalUrl = $resp['url'];
+            $body = $resp['body'];
+
+            // 1. Coba parse sebagai XML (RSS / Atom / News Sitemap)
+            $parsedXml = $this->parseXmlFeed($body, $defaultSource, $categories);
+            if ($parsedXml !== null) {
+                return [
+                    'status' => count($parsedXml) > 0 ? 'ok' : 'empty',
+                    'error' => count($parsedXml) > 0 ? null : 'Tidak ada berita relevan Bangka Barat dalam '.self::MAX_SYNC_AGE_DAYS.' hari terakhir.',
+                    'resolved_url' => $finalUrl,
+                    'items' => $parsedXml,
+                ];
+            }
+
+            // 2. Jika YouTube handle/channel HTML, ekstrak channel_id -> Atom RSS resmi
+            if ($this->isYouTubeHost($finalUrl)) {
+                $ytFeedUrl = $this->extractYouTubeFeedFromHtml($body) ?? $this->buildGoogleNewsSiteFeed($rawUrl);
+                $ytResp = $this->safeGet($ytFeedUrl);
+                if (! $ytResp['ok']) {
+                    return [
+                        'status' => 'failed',
+                        'error' => 'YouTube feed gagal: '.($ytResp['error'] ?? 'HTTP error'),
+                        'resolved_url' => $ytResp['url'],
+                        'items' => [],
+                    ];
+                }
+
+                $ytItems = $this->parseXmlFeed($ytResp['body'], $defaultSource, $categories);
+                if ($ytItems === null) {
+                    return [
+                        'status' => 'empty',
+                        'error' => 'Format feed YouTube tidak dikenali.',
+                        'resolved_url' => $ytResp['url'],
+                        'items' => [],
+                    ];
+                }
+
+                return [
+                    'status' => count($ytItems) > 0 ? 'ok' : 'empty',
+                    'error' => count($ytItems) > 0 ? null : 'Tidak ada video relevan Bangka Barat terbaru.',
+                    'resolved_url' => $ytResp['url'],
+                    'items' => $ytItems,
+                ];
+            }
+
+            // 3. Jika HTML portal biasa, coba auto-discover <link rel="alternate"> lalu fallback Google News site:
+            $discovered = $this->discoverFeedFromHtml($body, $finalUrl);
+            $fallbackUrl = $discovered ?: $this->buildGoogleNewsSiteFeed($rawUrl);
+            $fallbackResp = $this->safeGet($fallbackUrl);
+
+            if (! $fallbackResp['ok']) {
+                return [
+                    'status' => 'failed',
+                    'error' => 'Fallback gagal: '.($fallbackResp['error'] ?? 'HTTP error'),
+                    'resolved_url' => $fallbackResp['url'],
+                    'items' => [],
+                ];
+            }
+
+            $fallbackItems = $this->parseXmlFeed($fallbackResp['body'], $defaultSource, $categories);
+            if ($fallbackItems === null) {
+                return [
+                    'status' => 'empty',
+                    'error' => 'Feed RSS/Atom/Sitemap tidak ditemukan pada halaman ini.',
+                    'resolved_url' => $fallbackResp['url'],
+                    'items' => [],
+                ];
+            }
+
+            return [
+                'status' => count($fallbackItems) > 0 ? 'ok' : 'empty',
+                'error' => count($fallbackItems) > 0 ? null : 'Tidak ada berita relevan Bangka Barat dalam '.self::MAX_SYNC_AGE_DAYS.' hari terakhir.',
+                'resolved_url' => $fallbackResp['url'],
+                'items' => $fallbackItems,
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'status' => 'failed',
+                'error' => mb_substr($e->getMessage(), 0, 250),
+                'resolved_url' => $rawUrl,
+                'items' => [],
+            ];
+        }
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function parseXmlFeed(string $body, string $defaultSource, Collection $categories): ?array
+    {
+        $trimmed = ltrim($body);
+        if ($trimmed === '' || ! str_starts_with($trimmed, '<')) {
+            return null;
+        }
+
+        $prevUseErrors = libxml_use_internal_errors(true);
+        $xml = @simplexml_load_string($body, SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prevUseErrors);
+
+        if (! $xml instanceof SimpleXMLElement) {
+            return null;
+        }
+
+        $cutoff = now()->subDays(self::MAX_SYNC_AGE_DAYS);
+        $collected = [];
+
+        // Format RSS 2.0
+        if (isset($xml->channel->item)) {
+            foreach ($xml->channel->item as $entry) {
+                $rawTitle = (string) $entry->title;
+                $rawUrl = trim((string) $entry->link);
+                $source = isset($entry->source) && trim((string) $entry->source) !== ''
+                    ? self::cleanText((string) $entry->source)
+                    : $defaultSource;
+                $rawDesc = (string) ($entry->description ?? '');
+                $rawDate = trim((string) ($entry->pubDate ?? ''));
+
+                $item = $this->normalizeEntry($rawTitle, $rawUrl, $rawDesc, $rawDate, $source, $categories, $cutoff);
+                if ($item !== null) {
+                    $collected[] = $item;
+                }
+            }
+
+            return $collected;
+        }
+
+        // Format Atom (termasuk YouTube Atom XML)
+        if (isset($xml->entry)) {
+            foreach ($xml->entry as $entry) {
+                $rawTitle = (string) $entry->title;
+                $rawUrl = trim((string) $entry->link);
+                if ($rawUrl === '' && isset($entry->link['href'])) {
+                    $rawUrl = trim((string) $entry->link['href']);
+                }
+
+                $rawDesc = (string) ($entry->summary ?? $entry->content ?? '');
+                if (trim($rawDesc) === '') {
+                    $mediaNs = $entry->children('http://search.yahoo.com/mrss/');
+                    if (isset($mediaNs->group->description)) {
+                        $rawDesc = (string) $mediaNs->group->description;
+                    }
+                }
+
+                $rawDate = trim((string) ($entry->published ?? $entry->updated ?? ''));
+                $source = isset($entry->author->name) && trim((string) $entry->author->name) !== ''
+                    ? self::cleanText((string) $entry->author->name)
+                    : $defaultSource;
+
+                $item = $this->normalizeEntry($rawTitle, $rawUrl, $rawDesc, $rawDate, $source, $categories, $cutoff);
+                if ($item !== null) {
+                    $collected[] = $item;
+                }
+            }
+
+            return $collected;
+        }
+
+        // Format News Sitemap XML (<urlset><url><news:news>...)
+        if (strtolower($xml->getName()) === 'urlset' && isset($xml->url)) {
+            foreach ($xml->url as $urlNode) {
+                $loc = trim((string) ($urlNode->loc ?? ''));
+                $newsNs = $urlNode->children('http://www.google.com/schemas/sitemap-news/0.9');
+                if (! isset($newsNs->news)) {
+                    continue;
+                }
+
+                $news = $newsNs->news;
+                $rawTitle = (string) ($news->title ?? '');
+                $rawDate = trim((string) ($news->publication_date ?? $urlNode->lastmod ?? ''));
+                $pubName = trim((string) ($news->publication->name ?? ''));
+                $source = $pubName !== '' ? self::cleanText($pubName) : $defaultSource;
+
+                $item = $this->normalizeEntry($rawTitle, $loc, '', $rawDate, $source, $categories, $cutoff);
+                if ($item !== null) {
+                    $collected[] = $item;
+                }
+            }
+
+            return $collected;
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{status: string, error: ?string, resolved_url: string, items: array<int, array<string, mixed>>}
+     */
+    private function fetchTelegramChannel(string $channel, string $defaultSource, Collection $categories): array
+    {
+        $targetUrl = "https://t.me/s/{$channel}";
+        $resp = $this->safeGet($targetUrl);
+
+        if (! $resp['ok']) {
+            return [
+                'status' => 'failed',
+                'error' => 'Telegram gagal: '.($resp['error'] ?? 'HTTP error'),
+                'resolved_url' => $resp['url'],
+                'items' => [],
+            ];
+        }
+
+        $prevUseErrors = libxml_use_internal_errors(true);
+        $dom = new DOMDocument;
+        $loaded = @$dom->loadHTML('<?xml encoding="utf-8" ?>'.$resp['body'], LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prevUseErrors);
+
+        if (! $loaded) {
+            return [
+                'status' => 'failed',
+                'error' => 'HTML kanal Telegram tidak dapat dibaca.',
+                'resolved_url' => $resp['url'],
+                'items' => [],
+            ];
+        }
+
+        $xpath = new DOMXPath($dom);
+        $nodes = $xpath->query('//*[contains(concat(" ", normalize-space(@class), " "), " tgme_widget_message ") and @data-post]');
+        if (! $nodes || $nodes->length === 0) {
+            return [
+                'status' => 'empty',
+                'error' => 'Kanal Telegram tidak memiliki pratinjau publik atau kosong.',
+                'resolved_url' => $resp['url'],
+                'items' => [],
+            ];
+        }
+
+        $cutoff = now()->subDays(self::MAX_SYNC_AGE_DAYS);
+        $collected = [];
+
+        foreach ($nodes as $node) {
+            $post = trim($node->attributes?->getNamedItem('data-post')?->nodeValue ?? '');
+            if ($post === '') {
+                continue;
+            }
+
+            $textNodes = $xpath->query('.//*[contains(concat(" ", normalize-space(@class), " "), " tgme_widget_message_text ")]', $node);
+            $rawText = ($textNodes && $textNodes->length > 0) ? trim((string) $textNodes->item(0)?->textContent) : '';
+            if ($rawText === '') {
+                continue;
+            }
+
+            $lines = array_values(array_filter(array_map('trim', preg_split('/\R+/u', $rawText) ?: [])));
+            $rawTitle = $lines[0] ?? $rawText;
+            if (mb_strlen($rawTitle) > 160) {
+                $rawTitle = rtrim(mb_substr($rawTitle, 0, 157)).'...';
+            }
+
+            $timeNodes = $xpath->query('.//time[@datetime]', $node);
+            $rawDate = ($timeNodes && $timeNodes->length > 0)
+                ? trim((string) $timeNodes->item(0)?->attributes?->getNamedItem('datetime')?->nodeValue)
+                : '';
+
+            $postUrl = "https://t.me/{$post}";
+            $item = $this->normalizeEntry($rawTitle, $postUrl, $rawText, $rawDate, $defaultSource, $categories, $cutoff);
+            if ($item !== null) {
+                $collected[] = $item;
+            }
+        }
+
+        return [
+            'status' => count($collected) > 0 ? 'ok' : 'empty',
+            'error' => count($collected) > 0 ? null : 'Tidak ada pesan relevan Bangka Barat dalam '.self::MAX_SYNC_AGE_DAYS.' hari terakhir.',
+            'resolved_url' => $resp['url'],
+            'items' => $collected,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function normalizeEntry(
+        string $rawTitle,
+        string $rawUrl,
+        string $rawDesc,
+        string $rawDate,
+        string $source,
+        Collection $categories,
+        Carbon $cutoff
+    ): ?array {
+        $title = self::cleanTitle($rawTitle, $source);
+        $url = self::normalizeUrl($rawUrl);
+
+        if ($title === '' || $url === '' || self::isNoiseTitle($title)) {
+            return null;
+        }
+
+        $summary = self::cleanSummary($rawDesc, $title, $source);
+
+        if (self::isCrimeNews($title.' '.($summary ?? ''))) {
+            return null;
+        }
+
+        $region = $this->detectRegionForItem($title, $summary ?? '');
+        if ($region === null) {
+            return null;
+        }
+
+        $publishedAt = now();
+        if ($rawDate !== '') {
+            try {
+                $publishedAt = Carbon::parse($rawDate)->setTimezone(config('app.timezone', 'Asia/Jakarta'));
+            } catch (\Throwable) {
+                $publishedAt = now();
+            }
+        }
+
+        if ($publishedAt->lt($cutoff)) {
+            return null;
+        }
+
+        $categorySlug = $this->classifyCategory($title.' '.($summary ?? ''));
+
+        return [
+            'category_id' => $categories[$categorySlug] ?? $categories['umum'] ?? null,
+            'title' => $title,
+            'url' => $url,
+            'source' => mb_substr($source, 0, 100),
+            'region' => $region,
+            'summary' => $summary,
+            'published_at' => $publishedAt,
+        ];
+    }
+
+    private function resolveFeedUrl(string $rawUrl): string
+    {
+        $parts = parse_url($rawUrl);
+        $host = strtolower(preg_replace('/^www\./', '', (string) ($parts['host'] ?? '')));
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+
+        if ($host === 'youtube.com' || $host === 'm.youtube.com') {
+            if (str_starts_with($path, 'feeds/videos.xml')) {
+                return $rawUrl;
+            }
+            if (preg_match('#^channel/(UC[\w-]+)#', $path, $match) === 1) {
+                return 'https://www.youtube.com/feeds/videos.xml?channel_id='.$match[1];
+            }
+
+            return $rawUrl;
+        }
+
+        foreach (self::SOCIAL_HOSTS as $socialHost) {
+            if ($host === $socialHost || str_ends_with($host, '.'.$socialHost)) {
+                return $this->buildGoogleNewsSiteFeed($rawUrl);
+            }
+        }
+
+        return $rawUrl;
+    }
+
+    private function isYouTubeHost(string $url): bool
+    {
+        $host = strtolower(preg_replace('/^www\./', '', (string) parse_url($url, PHP_URL_HOST)));
+
+        return $host === 'youtube.com' || $host === 'm.youtube.com';
+    }
+
+    private function extractYouTubeFeedFromHtml(string $html): ?string
+    {
+        if (preg_match('/"externalId"\s*:\s*"(UC[\w-]{10,})"/', $html, $match) === 1) {
+            return 'https://www.youtube.com/feeds/videos.xml?channel_id='.$match[1];
+        }
+
+        if (preg_match('#https://www\.youtube\.com/feeds/videos\.xml\?channel_id=(UC[\w-]{10,})#', $html, $match) === 1) {
+            return 'https://www.youtube.com/feeds/videos.xml?channel_id='.$match[1];
+        }
+
+        if (preg_match('#/channel/(UC[\w-]{10,})#', $html, $match) === 1) {
+            return 'https://www.youtube.com/feeds/videos.xml?channel_id='.$match[1];
+        }
+
+        return null;
+    }
+
+    private function extractTelegramChannel(string $rawUrl): ?string
+    {
+        $parts = parse_url($rawUrl);
+        $host = strtolower(preg_replace('/^www\./', '', (string) ($parts['host'] ?? '')));
+        if ($host !== 't.me' && $host !== 'telegram.me') {
+            return null;
+        }
+
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+        if (str_starts_with($path, 's/')) {
+            $path = substr($path, 2);
+        }
+
+        $channel = explode('/', $path)[0] ?? '';
+        if ($channel === '' || preg_match('/^[a-zA-Z0-9_]{4,64}$/', $channel) !== 1) {
+            return null;
+        }
+
+        return $channel;
+    }
+
+    private function buildGoogleNewsSiteFeed(string $rawUrl): string
+    {
+        $parts = parse_url($rawUrl);
+        $host = strtolower(preg_replace('/^www\./', '', (string) ($parts['host'] ?? '')));
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+        $firstSegment = $path !== '' ? explode('/', $path)[0] : '';
+
+        $siteQuery = ($firstSegment !== '' && ! str_contains($firstSegment, '.'))
+            ? "site:{$host}/{$firstSegment}"
+            : "site:{$host}";
+
+        $query = urlencode("{$siteQuery} \"Bangka Barat\" when:".self::MAX_SYNC_AGE_DAYS.'d -kriminal -polres -polsek -ditangkap -narkoba');
+
+        return "https://news.google.com/rss/search?q={$query}&hl=id&gl=ID&ceid=ID:id";
+    }
+
+    private function discoverFeedFromHtml(string $html, string $baseUrl): ?string
+    {
+        if (! preg_match_all('/<link[^>]+rel=["\']alternate["\'][^>]*>/i', $html, $matches)) {
+            return null;
+        }
+
+        foreach ($matches[0] as $tag) {
+            if (! preg_match('/type=["\']application\/(rss|atom)\+xml["\']/i', $tag)) {
+                continue;
+            }
+            if (! preg_match('/href=["\']([^"\']+)["\']/i', $tag, $hrefMatch)) {
+                continue;
+            }
+
+            $href = html_entity_decode(trim($hrefMatch[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if ($href === '') {
+                continue;
+            }
+
+            return $this->resolveRelativeUrl($href, $baseUrl);
+        }
+
+        return null;
+    }
+
+    private function resolveRelativeUrl(string $location, string $baseUrl): string
+    {
+        if (str_starts_with($location, 'http://') || str_starts_with($location, 'https://')) {
+            return $location;
+        }
+
+        $base = parse_url($baseUrl);
+        if (! is_array($base) || empty($base['scheme']) || empty($base['host'])) {
+            return $location;
+        }
+
+        $scheme = $base['scheme'];
+        $host = $base['host'];
+        $port = isset($base['port']) ? ':'.$base['port'] : '';
+
+        if (str_starts_with($location, '//')) {
+            return "{$scheme}:{$location}";
+        }
+
+        if (str_starts_with($location, '/')) {
+            return "{$scheme}://{$host}{$port}{$location}";
+        }
+
+        $basePath = (string) ($base['path'] ?? '/');
+        $dir = rtrim(dirname($basePath), '/');
+
+        return "{$scheme}://{$host}{$port}{$dir}/{$location}";
+    }
+
+    public function detectRegion(string $text): ?string
+    {
+        return $this->detectRegionForItem($text, '');
+    }
+
+    private function detectRegionForItem(string $title, string $summary): ?string
+    {
+        $titleLower = Str::lower(self::cleanText($title));
+        $combined = trim($titleLower.' '.Str::lower(self::cleanText($summary)));
+
+        $titleHasBabar = $this->hasBangkaBaratSignal($titleLower);
+        if (! $titleHasBabar && $this->hasNeighboringRegencySignal($titleLower)) {
+            return null;
+        }
+
+        foreach (self::UNAMBIGUOUS_REGIONS as $keyword => $regionLabel) {
+            if (preg_match('/\b'.preg_quote($keyword, '/').'\b/u', $combined) === 1) {
+                return $regionLabel;
+            }
+        }
+
+        $hasBangkaBarat = preg_match('/\bbangka\s+barat\b/u', $combined) === 1
+            || (preg_match('/\bbabar\b/u', $combined) === 1 && preg_match('/\b(bangka|babel|belitung)\b/u', $combined) === 1);
+
+        if (! $hasBangkaBarat) {
+            return null;
+        }
+
+        $cleanedForKelapa = str_replace(self::NON_REGION_KELAPA_PHRASES, '', $combined);
+        if (preg_match('/\b(kec\.?\s*kelapa|kecamatan\s+kelapa|desa\s+kelapa|pasar\s+kelapa|di\s+kelapa)\b/u', $cleanedForKelapa) === 1) {
+            return 'Kelapa';
+        }
+
+        if (preg_match('/\bmentok\b/u', $combined) === 1) {
+            return 'Mentok';
+        }
+
+        return 'Bangka Barat';
+    }
+
+    private function hasBangkaBaratSignal(string $lower): bool
+    {
+        if (preg_match('/\b(bangka\s+barat|bangkabarat|babar)\b/u', $lower) === 1) {
+            return true;
+        }
+
+        foreach (array_keys(self::UNAMBIGUOUS_REGIONS) as $keyword) {
+            if (preg_match('/\b'.preg_quote($keyword, '/').'\b/u', $lower) === 1) {
+                return true;
+            }
+        }
+
+        return preg_match('/\bmentok\b/u', $lower) === 1;
+    }
+
+    private function hasNeighboringRegencySignal(string $lower): bool
+    {
+        foreach (self::NEIGHBORING_REGENCY_PATTERNS as $pattern) {
+            if (preg_match($pattern, $lower) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function classifyCategory(string $text): string
     {
-        $lower = Str::lower($text);
+        $lower = Str::lower(self::cleanText($text));
         // Bersihkan frasa lokasi "belo laut" agar tidak bias ke sektor kelautan
         $cleaned = str_replace('belo laut', '', $lower);
 
