@@ -9,6 +9,17 @@ class LinkResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        return $this->only(['id', 'section', 'title', 'description', 'url', 'icon', 'badge']);
+        return [
+            'id' => $this->id,
+            'team_id' => $this->team_id,
+            'section' => $this->section,
+            'title' => $this->title,
+            'description' => $this->description,
+            'url' => $this->url,
+            'icon' => $this->icon,
+            'badge' => $this->badge,
+            'sort_order' => (int) ($this->sort_order ?? 0),
+            'is_active' => (bool) $this->is_active,
+        ];
     }
 }

@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 
 class LinkController extends Controller
 {
@@ -58,6 +59,7 @@ class LinkController extends Controller
     public function store(StoreLinkRequest $request): LinkResource
     {
         $data = $request->validated();
+        $data['section'] = Str::lower(trim((string) $data['section']));
 
         $link = new Link($data);
         $link->setRelation('team', Team::findOrFail($data['team_id']));
@@ -76,6 +78,12 @@ class LinkController extends Controller
 
         $data = $request->validated();
         unset($data['team_id']);
+        if (array_key_exists('section', $data)) {
+            $data['section'] = Str::lower(trim((string) $data['section']));
+            if ($data['section'] === 'home_matriks' && ! $request->user()->is_super_admin) {
+                abort(403, 'Section home_matriks khusus Super Admin.');
+            }
+        }
         $link->update($data);
 
         ActivityLogger::log('link.update', $link);
@@ -95,11 +103,20 @@ class LinkController extends Controller
 
     public function renameSection(Request $request): JsonResponse
     {
+        $rejectHomeMatriks = function (string $attribute, mixed $value, \Closure $fail): void {
+            if (Str::lower(trim((string) $value)) === 'home_matriks') {
+                $fail('Section home_matriks tidak dapat diubah melalui endpoint ini.');
+            }
+        };
+
         $data = $request->validate([
             'team_id' => ['required', 'integer', 'exists:teams,id'],
-            'old_section' => ['required', 'string', 'max:60', 'not_in:home_matriks'],
-            'new_section' => ['required', 'string', 'max:60', 'alpha_dash', 'not_in:home_matriks'],
+            'old_section' => ['required', 'string', 'max:60', $rejectHomeMatriks],
+            'new_section' => ['required', 'string', 'max:60', 'alpha_dash', $rejectHomeMatriks],
         ]);
+
+        $oldSection = Str::lower(trim($data['old_section']));
+        $newSection = Str::lower(trim($data['new_section']));
 
         $team = Team::findOrFail($data['team_id']);
         $probe = new Link(['team_id' => $team->id]);
@@ -108,19 +125,19 @@ class LinkController extends Controller
 
         $updated = Link::query()
             ->where('team_id', $team->id)
-            ->where('section', $data['old_section'])
-            ->update(['section' => $data['new_section']]);
+            ->where('section', $oldSection)
+            ->update(['section' => $newSection]);
 
         $this->flushTeamPageCache($team->id);
         ActivityLogger::log('link.section.rename', $team, [
             'team_id' => $team->id,
-            'old_section' => $data['old_section'],
-            'new_section' => $data['new_section'],
+            'old_section' => $oldSection,
+            'new_section' => $newSection,
             'affected' => $updated,
         ]);
 
         return response()->json([
-            'section' => $data['new_section'],
+            'section' => $newSection,
             'affected' => $updated,
         ]);
     }
@@ -129,8 +146,19 @@ class LinkController extends Controller
     {
         $data = $request->validate([
             'team_id' => ['required', 'integer', 'exists:teams,id'],
-            'section' => ['required', 'string', 'max:60', 'not_in:home_matriks'],
+            'section' => [
+                'required',
+                'string',
+                'max:60',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (Str::lower(trim((string) $value)) === 'home_matriks') {
+                        $fail('Section home_matriks tidak dapat dihapus melalui endpoint ini.');
+                    }
+                },
+            ],
         ]);
+
+        $section = Str::lower(trim($data['section']));
 
         $team = Team::findOrFail($data['team_id']);
         $probe = new Link(['team_id' => $team->id]);
@@ -139,13 +167,13 @@ class LinkController extends Controller
 
         $deleted = Link::query()
             ->where('team_id', $team->id)
-            ->where('section', $data['section'])
+            ->where('section', $section)
             ->delete();
 
         $this->flushTeamPageCache($team->id);
         ActivityLogger::log('link.section.delete', $team, [
             'team_id' => $team->id,
-            'section' => $data['section'],
+            'section' => $section,
             'deleted' => $deleted,
         ]);
 

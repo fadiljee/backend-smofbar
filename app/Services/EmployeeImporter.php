@@ -96,10 +96,14 @@ class EmployeeImporter
 
         $teams = Team::pluck('id', 'code');
         $credentials = [];
+        $emailsToReset = [];
+        $credentialsPath = null;
 
-        foreach (collect($this->rows($batch))->map(fn ($r) => $this->normalize($r))->chunk(100) as $chunk) {
-            DB::transaction(function () use ($chunk, $teams, &$credentials): void {
-                foreach ($chunk as $row) {
+        try {
+            DB::transaction(function () use ($batch, $teams, &$credentials, &$emailsToReset, &$credentialsPath): void {
+                $rows = collect($this->rows($batch))->map(fn ($r) => $this->normalize($r));
+
+                foreach ($rows as $row) {
                     $emp = Employee::withTrashed()->updateOrCreate(
                         ['nip' => $row['nip']],
                         [
@@ -139,7 +143,7 @@ class EmployeeImporter
                         ])->save();
 
                         if (config('smofbar.onboarding') === 'email' && $row['email']) {
-                            Password::sendResetLink(['email' => $row['email']]);
+                            $emailsToReset[] = $row['email'];
                         } else {
                             $credentials[] = [$row['nip'], $row['nama'], $plain];
                         }
@@ -156,14 +160,25 @@ class EmployeeImporter
                         $this->syncTeams($user, $row['tim'], $teams);
                     }
                 }
+
+                $credentialsPath = $credentials ? $this->storeCredentials($batch, $credentials) : null;
+
+                $batch->update([
+                    'status' => 'applied',
+                    'applied_at' => now(),
+                    'credentials_path' => $credentialsPath,
+                ]);
             });
+        } catch (\Throwable $e) {
+            if ($credentialsPath && Storage::exists($credentialsPath)) {
+                Storage::delete($credentialsPath);
+            }
+            throw $e;
         }
 
-        $batch->update([
-            'status' => 'applied',
-            'applied_at' => now(),
-            'credentials_path' => $credentials ? $this->storeCredentials($batch, $credentials) : null,
-        ]);
+        foreach ($emailsToReset as $email) {
+            Password::sendResetLink(['email' => $email]);
+        }
 
         ActivityLogger::log('import.apply', $batch, [
             'new' => $batch->new_count,
@@ -174,7 +189,11 @@ class EmployeeImporter
     /** Unduh kredensial hanya sekali, lalu hapus file terenkripsinya. */
     public function downloadCredentials(ImportBatch $batch): Response
     {
-        abort_if(! $batch->credentials_path || $batch->credentials_downloaded_at, 410, 'File kredensial sudah diunduh atau kedaluwarsa.');
+        abort_if(
+            ! $batch->credentials_path || $batch->credentials_downloaded_at || ! Storage::exists($batch->credentials_path),
+            410,
+            'File kredensial sudah diunduh, tidak ditemukan, atau kedaluwarsa.'
+        );
 
         $csv = Crypt::decryptString(Storage::get($batch->credentials_path));
         Storage::delete($batch->credentials_path);
@@ -412,6 +431,28 @@ class EmployeeImporter
         if ($row['nama'] === '') {
             $errors[] = 'Nama kosong';
         }
+        $maxLengths = [
+            'nama' => [150, 'Nama'],
+            'nip_bps' => [30, 'NIP BPS'],
+            'email' => [150, 'Email BPS'],
+            'personal_email' => [150, 'Gmail'],
+            'jabatan' => [120, 'Jabatan'],
+            'division' => [120, 'Fungsi/Subbag'],
+            'golongan' => [20, 'Golongan'],
+            'rank' => [80, 'Pangkat'],
+            'telepon' => [20, 'Telepon'],
+            'bank_name' => [80, 'Nama Bank'],
+            'bank_account_number' => [50, 'Nomor Rekening'],
+            'official_vehicle' => [120, 'Kendaraan Dinas'],
+            'vehicle_plate' => [30, 'Nomor Plat'],
+            'npwp' => [40, 'NPWP'],
+            'nik' => [30, 'NIK'],
+        ];
+        foreach ($maxLengths as $key => [$max, $label]) {
+            if ($row[$key] !== null && mb_strlen((string) $row[$key]) > $max) {
+                $errors[] = "{$label} melebihi batas {$max} karakter";
+            }
+        }
         if (! in_array($row['status'], self::STATUSES, true)) {
             $errors[] = 'Status tidak dikenal';
         }
@@ -424,7 +465,13 @@ class EmployeeImporter
         if ($row['email'] && isset($seenEmails[$row['email']])) {
             $errors[] = 'Email duplikat di file';
         }
-        if ($row['email'] && Employee::withTrashed()->where('email', $row['email'])->where('nip', '!=', $row['nip'])->exists()) {
+        if (
+            $row['email']
+            && (
+                Employee::withTrashed()->where('email', $row['email'])->where('nip', '!=', $row['nip'])->exists()
+                || User::withTrashed()->where('email', $row['email'])->whereDoesntHave('employee', fn ($q) => $q->where('nip', $row['nip']))->exists()
+            )
+        ) {
             $errors[] = 'Email sudah dipakai pegawai lain';
         }
         if ($row['tmt_raw'] && ! $row['tmt_bps_babar']) {

@@ -17,6 +17,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class NewsController extends Controller
 {
@@ -116,9 +117,9 @@ class NewsController extends Controller
 
             DB::statement(
                 "{$insertKeyword} news_archives
-                   (id, news_category_id, title, url, url_hash, title_hash, source, region,
+                   (news_category_id, title, url, url_hash, title_hash, source, region,
                     summary, image_url, published_at, fetched_at, created_at, updated_at, archived_at)
-                 SELECT id, news_category_id, title, url, url_hash, title_hash, source, region,
+                 SELECT news_category_id, title, url, url_hash, title_hash, source, region,
                         summary, image_url, published_at, fetched_at, created_at, updated_at, {$nowSql}
                  FROM news WHERE id IN ({$placeholders})",
                 $ids->all()
@@ -190,6 +191,11 @@ class NewsController extends Controller
         return new NewsDetailResource($item);
     }
 
+    public function showArchive(NewsArchive $newsArchive): NewsDetailResource
+    {
+        return new NewsDetailResource($newsArchive->load('category:id,slug,name'));
+    }
+
     public function store(Request $request): NewsDetailResource
     {
         $data = $request->validate([
@@ -211,6 +217,10 @@ class NewsController extends Controller
 
         $data['url_hash'] = hash('sha256', $data['url']);
         $data['title_hash'] = hash('sha256', (string) Str::of($data['title'])->lower()->squish());
+
+        if (News::where('url_hash', $data['url_hash'])->exists()) {
+            throw ValidationException::withMessages(['url' => ['URL berita sudah terdaftar.']]);
+        }
 
         $news = new News($data);
         $this->authorize('create', $news);
@@ -242,6 +252,9 @@ class NewsController extends Controller
 
         if (isset($data['url'])) {
             $data['url_hash'] = hash('sha256', $data['url']);
+            if (News::where('url_hash', $data['url_hash'])->where('id', '!=', $news->id)->exists()) {
+                throw ValidationException::withMessages(['url' => ['URL berita sudah terdaftar.']]);
+            }
         }
         if (isset($data['title'])) {
             $data['title_hash'] = hash('sha256', (string) Str::of($data['title'])->lower()->squish());
@@ -283,6 +296,9 @@ class NewsController extends Controller
 
         if (isset($data['url'])) {
             $data['url_hash'] = hash('sha256', $data['url']);
+            if (NewsArchive::where('url_hash', $data['url_hash'])->where('id', '!=', $newsArchive->id)->exists()) {
+                throw ValidationException::withMessages(['url' => ['URL berita arsip sudah terdaftar.']]);
+            }
         }
         if (isset($data['title'])) {
             $data['title_hash'] = hash('sha256', (string) Str::of($data['title'])->lower()->squish());

@@ -54,7 +54,8 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::get('/pages/{slug}', [PageController::class, 'show']);
     Route::get('/news', [NewsController::class, 'index'])->middleware('throttle:60,1');
     Route::get('/news/archive', [NewsController::class, 'archive'])->middleware('throttle:30,1');
-    Route::get('/news/{news}', [NewsController::class, 'show']);
+    Route::get('/news/archive/{newsArchive}', [NewsController::class, 'showArchive'])->whereNumber('newsArchive');
+    Route::get('/news/{news}', [NewsController::class, 'show'])->whereNumber('news');
     Route::get('/employees', [EmployeeController::class, 'index']);
     Route::get('/slides', [SlideController::class, 'index']);
     Route::get('/sosial/surveys', [SocialSurveyController::class, 'index']);
@@ -98,10 +99,10 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::delete('/links/sections', [LinkController::class, 'destroySection']);
     Route::apiResource('links', LinkController::class)->except(['show']);
     Route::post('/news', [NewsController::class, 'store']);
-    Route::put('/news/archive/{newsArchive}', [NewsController::class, 'updateArchive']);
-    Route::delete('/news/archive/{newsArchive}', [NewsController::class, 'destroyArchive']);
-    Route::put('/news/{news}', [NewsController::class, 'update']);
-    Route::delete('/news/{news}', [NewsController::class, 'destroy']);
+    Route::put('/news/archive/{newsArchive}', [NewsController::class, 'updateArchive'])->whereNumber('newsArchive');
+    Route::delete('/news/archive/{newsArchive}', [NewsController::class, 'destroyArchive'])->whereNumber('newsArchive');
+    Route::put('/news/{news}', [NewsController::class, 'update'])->whereNumber('news');
+    Route::delete('/news/{news}', [NewsController::class, 'destroy'])->whereNumber('news');
     Route::get('/nerwilis/news-sync/logs', [NewsSyncController::class, 'index']);
     Route::post('/nerwilis/news-sync/run', [NewsSyncController::class, 'runSync'])->middleware('throttle:5,1');
     Route::post('/nerwilis/news-sync/archive', [NewsSyncController::class, 'runArchive']);
@@ -166,6 +167,7 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
     Route::put('/evaluations/periods/{period}', [EvaluationController::class, 'updatePeriod']);
     Route::delete('/evaluations/periods/{period}', [EvaluationController::class, 'destroyPeriod']);
     Route::get('/evaluations/responses', [EvaluationController::class, 'responses']);
+    Route::get('/admin/exports/evaluations', [ExportController::class, 'evaluations'])->middleware('throttle:10,1');
 
     // Khusus Super Admin (React Admin Dashboard)
     Route::prefix('admin')->middleware('super')->group(function () {
@@ -199,6 +201,5 @@ Route::middleware(['auth:sanctum', 'usable'])->group(function () {
 
         Route::get('/exports/activity-logs', [ExportController::class, 'activityLogs'])->middleware('throttle:10,1');
         Route::get('/exports/users', [ExportController::class, 'users'])->middleware('throttle:10,1');
-        Route::get('/exports/evaluations', [ExportController::class, 'evaluations'])->middleware('throttle:10,1');
     });
 });

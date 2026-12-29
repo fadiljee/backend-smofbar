@@ -16,8 +16,16 @@ class PartnerController extends Controller
         $perPage = max(1, min((int) $request->integer('per_page', 30), 100));
 
         $partners = Partner::query()
+            ->when($request->boolean('active_only'), fn ($q) => $q->where('is_active', true))
             ->when($request->filled('district'), fn ($q) => $q->where('district', $request->string('district')))
-            ->when($request->filled('q'), fn ($q) => $q->where('name', 'like', '%'.$request->string('q').'%'))
+            ->when($request->filled('q'), function ($q) use ($request): void {
+                $like = '%'.trim((string) $request->string('q')).'%';
+                $q->where(function ($sub) use ($like): void {
+                    $sub->where('name', 'like', $like)
+                        ->orWhere('sobat_id', 'like', $like)
+                        ->orWhere('district', 'like', $like);
+                });
+            })
             ->orderBy('name')
             ->paginate($perPage);
 

@@ -37,10 +37,16 @@ class TeamCardController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $rejectHomeMatriks = function (string $attribute, mixed $value, \Closure $fail): void {
+            if (Str::lower(trim((string) $value)) === 'home_matriks') {
+                $fail('Section home_matriks tidak dapat digunakan untuk card tim.');
+            }
+        };
+
         $data = $request->validate([
             'team_id' => ['required', 'integer', 'exists:teams,id'],
             'title' => ['required', 'string', 'max:150'],
-            'section' => ['nullable', 'string', 'max:60', 'alpha_dash', 'not_in:home_matriks'],
+            'section' => ['nullable', 'string', 'max:60', 'alpha_dash', $rejectHomeMatriks],
             'description' => ['nullable', 'string', 'max:400'],
             'display_config' => ['nullable', 'array'],
             'display_config.span' => ['nullable', Rule::in(TeamCard::SPAN_OPTIONS)],
@@ -102,6 +108,12 @@ class TeamCardController extends Controller
         $teamCard->loadMissing('team');
         $this->authorize('update', $teamCard);
 
+        $rejectHomeMatriks = function (string $attribute, mixed $value, \Closure $fail): void {
+            if (Str::lower(trim((string) $value)) === 'home_matriks') {
+                $fail('Section home_matriks tidak dapat digunakan untuk card tim.');
+            }
+        };
+
         $data = $request->validate([
             'title' => ['sometimes', 'required', 'string', 'max:150'],
             'section' => [
@@ -109,7 +121,7 @@ class TeamCardController extends Controller
                 'string',
                 'max:60',
                 'alpha_dash',
-                'not_in:home_matriks',
+                $rejectHomeMatriks,
                 Rule::unique('team_cards', 'section')
                     ->where('team_id', $teamCard->team_id)
                     ->ignore($teamCard->id),

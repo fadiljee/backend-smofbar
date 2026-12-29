@@ -38,9 +38,9 @@ class ArchiveOldNews extends Command
 
                 DB::statement(
                     "{$insertKeyword} news_archives
-                       (id, news_category_id, title, url, url_hash, title_hash, source, region,
+                       (news_category_id, title, url, url_hash, title_hash, source, region,
                         summary, image_url, published_at, fetched_at, created_at, updated_at, archived_at)
-                     SELECT id, news_category_id, title, url, url_hash, title_hash, source, region,
+                     SELECT news_category_id, title, url, url_hash, title_hash, source, region,
                             summary, image_url, published_at, fetched_at, created_at, updated_at, {$nowSql}
                      FROM news WHERE id IN ({$placeholders})",
                     $ids->all()

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -16,12 +17,20 @@ class ActivityLogController extends Controller
         'activity.create',
         'activity.update',
         'activity.delete',
+        'activity.revise',
+        'activity.close',
+        'activity.reopen',
     ];
 
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
         abort_unless($user->is_super_admin || $user->is_head, 403);
+
+        $request->validate([
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date'],
+        ]);
 
         $isHeadOnly = $user->is_head && ! $user->is_super_admin;
         $scope = $isHeadOnly ? 'tasks' : trim((string) $request->query('scope', 'all'));
@@ -39,8 +48,8 @@ class ActivityLogController extends Controller
             ->when($action !== '', fn ($q) => $q->where('action', $action))
             ->when($team !== '', fn ($q) => $q->where('properties', 'like', '%'.$team.'%'))
             ->when($request->filled('user_id'), fn ($q) => $q->where('user_id', (int) $request->integer('user_id')))
-            ->when($dateFrom !== '', fn ($q) => $q->where('created_at', '>=', $dateFrom . ' 00:00:00'))
-            ->when($dateTo !== '', fn ($q) => $q->where('created_at', '<=', $dateTo . ' 23:59:59'))
+            ->when($dateFrom !== '', fn ($q) => $q->where('created_at', '>=', Carbon::parse($dateFrom)->startOfDay()))
+            ->when($dateTo !== '', fn ($q) => $q->where('created_at', '<=', Carbon::parse($dateTo)->endOfDay()))
             ->when($search !== '', function ($q) use ($search) {
                 $like = '%' . $search . '%';
                 $q->where(function ($sub) use ($like) {

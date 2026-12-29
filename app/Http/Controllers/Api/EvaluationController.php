@@ -10,6 +10,7 @@ use App\Support\ActivityLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
 
 class EvaluationController extends Controller
 {
@@ -87,6 +88,13 @@ class EvaluationController extends Controller
             'closed_at' => ['nullable', 'date'],
         ]);
 
+        $effectiveOpenedAt = $data['opened_at'] ?? $period->opened_at->toDateString();
+        if (! empty($data['closed_at']) && $data['closed_at'] < $effectiveOpenedAt) {
+            throw ValidationException::withMessages([
+                'closed_at' => ['Tanggal tutup harus sama atau setelah tanggal buka.'],
+            ]);
+        }
+
         $period->update($data);
 
         return response()->json(['data' => $period]);
@@ -109,9 +117,19 @@ class EvaluationController extends Controller
             403
         );
 
+        $search = trim((string) $request->query('q', ''));
         $responses = EvaluationResponse::query()
-            ->with(['period:id,name,year', 'user:id,employee_id', 'user.employee:id,name'])
+            ->with(['period:id,name,year', 'user:id,email,employee_id', 'user.employee:id,nip,name'])
             ->when($request->filled('evaluation_period_id'), fn ($q) => $q->where('evaluation_period_id', (int) $request->integer('evaluation_period_id')))
+            ->when($search !== '', function ($q) use ($search) {
+                $like = '%'.$search.'%';
+                $q->where(function ($sub) use ($like) {
+                    $sub->where('comment', 'like', $like)
+                        ->orWhereHas('period', fn ($p) => $p->where('name', 'like', $like))
+                        ->orWhereHas('user', fn ($u) => $u->where('email', 'like', $like)
+                            ->orWhereHas('employee', fn ($e) => $e->where('name', 'like', $like)->orWhere('nip', 'like', $like)));
+                });
+            })
             ->orderByDesc('id')
             ->paginate(30);
 
