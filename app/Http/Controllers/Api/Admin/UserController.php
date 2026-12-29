@@ -27,8 +27,10 @@ class UserController extends Controller
             ->with(['employee', 'teams:id,code,name'])
             ->when($request->filled('q'), function ($q) use ($request): void {
                 $search = (string) $request->string('q');
-                $q->where('email', 'like', "%{$search}%")
-                    ->orWhereHas('employee', fn ($e) => $e->where('name', 'like', "%{$search}%")->orWhere('nip', 'like', "%{$search}%"));
+                $q->where(function ($sub) use ($search): void {
+                    $sub->where('email', 'like', "%{$search}%")
+                        ->orWhereHas('employee', fn ($e) => $e->where('name', 'like', "%{$search}%")->orWhere('nip', 'like', "%{$search}%"));
+                });
             })
             ->when($request->has('is_active'), fn ($q) => $q->where('is_active', $request->boolean('is_active')))
             ->when($request->filled('team'), fn ($q) => $q->whereHas('teams', function ($t) use ($request): void {
@@ -119,6 +121,7 @@ class UserController extends Controller
             'npwp' => ['nullable', 'string', 'max:40'],
             'nik' => ['nullable', 'string', 'max:30'],
             'tmt_bps_babar' => ['nullable', 'date'],
+            'is_super_admin' => ['sometimes', 'boolean'],
             'is_head' => ['sometimes', 'boolean'],
             'teams' => ['sometimes', 'array'],
             'teams.*.team_id' => ['required', 'integer', 'exists:teams,id'],

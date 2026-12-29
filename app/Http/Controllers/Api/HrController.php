@@ -17,8 +17,18 @@ class HrController extends Controller
     {
         abort_unless($request->user()->isAdminOfTeam('sdm'), 403);
 
+        $search = trim((string) $request->query('q', ''));
         $records = DisciplineRecord::query()
             ->with('employee:id,nip,name')
+            ->when($search !== '', function ($q) use ($search): void {
+                $like = '%'.$search.'%';
+                $q->where(function ($sub) use ($like): void {
+                    $sub->where('period', 'like', $like)
+                        ->orWhere('type', 'like', $like)
+                        ->orWhere('notes', 'like', $like)
+                        ->orWhereHas('employee', fn ($e) => $e->where('name', 'like', $like)->orWhere('nip', 'like', $like));
+                });
+            })
             ->orderByDesc('period')
             ->paginate(30);
 
@@ -65,11 +75,20 @@ class HrController extends Controller
     public function storeAward(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'employee_id' => [
+                'required',
+                'integer',
+                'exists:employees,id',
+                Rule::unique('best_employee_awards', 'employee_id')
+                    ->where('year', $request->input('year'))
+                    ->where('quarter', $request->input('quarter')),
+            ],
             'year' => ['required', 'integer', 'min:2020', 'max:2100'],
             'quarter' => ['required', 'integer', 'between:1,4'],
             'score' => ['nullable', 'numeric', 'between:0,100'],
             'rank' => ['nullable', 'integer', 'min:1', 'max:255'],
+        ], [
+            'employee_id.unique' => 'Pegawai tersebut sudah memiliki penghargaan pada tahun dan triwulan yang sama.',
         ]);
 
         $award = new BestEmployeeAward($data);
@@ -91,8 +110,17 @@ class HrController extends Controller
     {
         abort_unless($request->user()->isAdminOfTeam('sdm'), 403);
 
+        $search = trim((string) $request->query('q', ''));
         $evals = PpnpnEvaluation::query()
             ->with('employee:id,nip,name')
+            ->when($search !== '', function ($q) use ($search): void {
+                $like = '%'.$search.'%';
+                $q->where(function ($sub) use ($like): void {
+                    $sub->where('year', 'like', $like)
+                        ->orWhere('notes', 'like', $like)
+                        ->orWhereHas('employee', fn ($e) => $e->where('name', 'like', $like)->orWhere('nip', 'like', $like));
+                });
+            })
             ->orderByDesc('year')
             ->orderByDesc('semester')
             ->paginate(30);
@@ -103,12 +131,21 @@ class HrController extends Controller
     public function storePpnpn(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'employee_id' => [
+                'required',
+                'integer',
+                'exists:employees,id',
+                Rule::unique('ppnpn_evaluations', 'employee_id')
+                    ->where('year', $request->input('year'))
+                    ->where('semester', $request->input('semester')),
+            ],
             'year' => ['required', 'integer', 'min:2020', 'max:2100'],
             'semester' => ['required', 'integer', 'between:1,2'],
             'scores' => ['required', 'array'],
             'final_score' => ['nullable', 'numeric', 'between:0,100'],
             'notes' => ['nullable', 'string'],
+        ], [
+            'employee_id.unique' => 'Evaluasi PPNPN pegawai tersebut sudah tercatat pada tahun dan semester yang sama.',
         ]);
 
         $eval = new PpnpnEvaluation($data + ['evaluator_id' => $request->user()->id]);

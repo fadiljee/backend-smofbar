@@ -28,7 +28,7 @@ class TeamContentPolicy
             return true;
         }
 
-        if ($model instanceof Link && ($model->section === 'home_matriks' || $model->getOriginal('section') === 'home_matriks')) {
+        if ($model instanceof Link && (strtolower((string) $model->section) === 'home_matriks' || strtolower((string) $model->getOriginal('section')) === 'home_matriks')) {
             return (bool) $user->is_super_admin;
         }
 
@@ -65,7 +65,7 @@ class TeamContentPolicy
             return true;
         }
 
-        if ($model instanceof Link && ($model->section === 'home_matriks' || $model->getOriginal('section') === 'home_matriks')) {
+        if ($model instanceof Link && (strtolower((string) $model->section) === 'home_matriks' || strtolower((string) $model->getOriginal('section')) === 'home_matriks')) {
             return (bool) $user->is_super_admin;
         }
 
@@ -86,7 +86,7 @@ class TeamContentPolicy
             return true;
         }
 
-        if ($model instanceof Link && ($model->section === 'home_matriks' || $model->getOriginal('section') === 'home_matriks')) {
+        if ($model instanceof Link && (strtolower((string) $model->section) === 'home_matriks' || strtolower((string) $model->getOriginal('section')) === 'home_matriks')) {
             return (bool) $user->is_super_admin;
         }
 

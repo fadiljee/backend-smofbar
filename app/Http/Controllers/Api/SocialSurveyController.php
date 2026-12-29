@@ -247,7 +247,10 @@ class SocialSurveyController extends Controller
                     $existing->update($payload);
                     $updated++;
                 } else {
-                    SocialSurveyAssignment::create($payload);
+                    $created = SocialSurveyAssignment::create($payload);
+                    if ($strategy === 'upsert') {
+                        $existingMap->put($rowKey, $created);
+                    }
                     $inserted++;
                 }
             }
@@ -299,6 +302,7 @@ class SocialSurveyController extends Controller
         ]);
 
         $survey->touch();
+        $assignment->refresh();
 
         return response()->json(['data' => $this->serializeAssignment($assignment)], 201);
     }
@@ -334,6 +338,7 @@ class SocialSurveyController extends Controller
             $assignment->desa
         );
         $assignment->save();
+        $assignment->loadMissing('survey');
         $assignment->survey?->touch();
 
         return response()->json(['data' => $this->serializeAssignment($assignment)]);
@@ -382,6 +387,7 @@ class SocialSurveyController extends Controller
     public function destroyAssignment(Request $request, SocialSurveyAssignment $assignment): Response
     {
         $this->ensureSosialAdmin($request);
+        $assignment->loadMissing('survey');
         $survey = $assignment->survey;
         $assignment->delete();
         $survey?->touch();

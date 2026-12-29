@@ -71,11 +71,13 @@ class InnovationController extends Controller
         unset($data['logo']);
 
         if (empty($data['slug'])) {
-            $base = Str::slug($data['name']) ?: 'inovasi';
+            $base = rtrim(Str::limit(Str::slug($data['name']) ?: 'inovasi', 74, ''), '-') ?: 'inovasi';
             $slug = $base;
             $suffix = 2;
             while (Innovation::where('slug', $slug)->exists()) {
-                $slug = "{$base}-{$suffix}";
+                $suffixStr = "-{$suffix}";
+                $trimmedBase = rtrim(Str::limit($base, 80 - strlen($suffixStr), ''), '-') ?: 'inovasi';
+                $slug = "{$trimmedBase}{$suffixStr}";
                 $suffix++;
             }
             $data['slug'] = $slug;
@@ -89,7 +91,7 @@ class InnovationController extends Controller
     public function update(Request $request, Innovation $innovation): JsonResponse
     {
         $data = $request->validate([
-            'slug' => ['sometimes', 'string', 'max:80', 'alpha_dash', Rule::unique('innovations', 'slug')->ignore($innovation->id)],
+            'slug' => ['sometimes', 'nullable', 'string', 'max:80', 'alpha_dash', Rule::unique('innovations', 'slug')->ignore($innovation->id)],
             'code' => ['sometimes', 'string', 'max:10'],
             'name' => ['sometimes', 'string', 'max:150'],
             'category' => ['sometimes', Rule::in(self::CATEGORIES)],
@@ -104,9 +106,18 @@ class InnovationController extends Controller
             'flagship_style' => ['nullable', Rule::in(['dark', 'mint'])],
             'highlights' => ['nullable', 'array'],
             'highlights.*' => ['string', 'max:120'],
+            'clear_highlights' => ['sometimes', 'boolean'],
             'sort_order' => ['sometimes', 'integer', 'min:0', 'max:65535'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
+
+        if (array_key_exists('slug', $data) && ($data['slug'] === null || trim((string) $data['slug']) === '')) {
+            unset($data['slug']);
+        }
+        if ($request->boolean('clear_highlights')) {
+            $data['highlights'] = null;
+        }
+        unset($data['clear_highlights']);
 
         $oldLogo = $innovation->logo_src;
 

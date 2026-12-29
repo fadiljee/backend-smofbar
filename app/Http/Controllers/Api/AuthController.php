@@ -157,6 +157,7 @@ class AuthController extends Controller
         ]);
 
         $cleanName = trim($data['name']);
+        $user->loadMissing('employee');
         if ($user->employee) {
             $empUpdate = ['name' => $cleanName];
             $optionalFields = [

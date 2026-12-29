@@ -17,6 +17,7 @@ class ResetUserPassword extends Command
         $nip = trim((string) $this->argument('nip'));
 
         $user = User::query()
+            ->with('employee')
             ->whereHas('employee', fn ($q) => $q->where('nip', $nip))
             ->first();
 

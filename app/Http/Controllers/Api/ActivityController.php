@@ -47,6 +47,8 @@ class ActivityController extends Controller
                             });
                         }
                     });
+                    $q->orderByRaw("CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END")
+                        ->orderBy('id');
                 },
             ])
             ->withCount([
@@ -71,8 +73,30 @@ class ActivityController extends Controller
             ->orderBy('due_date')
             ->orderByDesc('id');
 
-        $items = $query->limit(100)->get()->map(
-            fn (Activity $a) => $this->serialize($a, $user, $userTeamIds)
+        $activityModels = $query->limit(100)->get();
+        $targetMap = [];
+        if ($isHeadOnly && $activityModels->isNotEmpty()) {
+            $allRecipients = ActivityRecipient::query()
+                ->whereIn('activity_id', $activityModels->pluck('id')->all())
+                ->get(['activity_id', 'recipient_type', 'team_id', 'user_id']);
+            foreach ($allRecipients as $rec) {
+                $aid = (int) $rec->activity_id;
+                $targetMap[$aid] ??= ['team_ids' => [], 'user_ids' => []];
+                if ($rec->recipient_type === 'team' && $rec->team_id !== null) {
+                    $targetMap[$aid]['team_ids'][] = (int) $rec->team_id;
+                } elseif ($rec->recipient_type === 'user' && $rec->user_id !== null) {
+                    $targetMap[$aid]['user_ids'][] = (int) $rec->user_id;
+                }
+            }
+        }
+
+        $items = $activityModels->map(
+            fn (Activity $a) => $this->serialize(
+                $a,
+                $user,
+                $userTeamIds,
+                $isHeadOnly ? ($targetMap[(int) $a->id] ?? ['team_ids' => [], 'user_ids' => []]) : null
+            )
         );
 
         $myActiveCount = $this->scopeMyActiveTasks(Activity::query(), $user, $userTeamIds)->count();
@@ -163,8 +187,15 @@ class ActivityController extends Controller
                 });
             });
 
+        $driver = $query->getConnection()->getDriverName();
+        $durationOrderSql = match ($driver) {
+            'sqlite' => "(strftime('%s', completed_at) - strftime('%s', created_at)) ASC",
+            'pgsql' => 'EXTRACT(EPOCH FROM (completed_at - created_at)) ASC',
+            default => 'TIMESTAMPDIFF(SECOND, created_at, completed_at) ASC',
+        };
+
         $items = $query
-            ->orderByRaw('TIMESTAMPDIFF(SECOND, created_at, completed_at) ASC')
+            ->orderByRaw($durationOrderSql)
             ->orderByDesc('completed_at')
             ->limit($limit)
             ->get()
@@ -868,6 +899,7 @@ class ActivityController extends Controller
     {
         $userTeamIds = $user->teams()->pluck('teams.id')->all();
         $isExecutive = (bool) ($user->is_super_admin || $user->is_head);
+        $isHeadOnly = (bool) ($user->is_head && ! $user->is_super_admin);
 
         $activity->load([
             'creator.employee:id,name,position',
@@ -886,6 +918,8 @@ class ActivityController extends Controller
                         });
                     }
                 });
+                $q->orderByRaw("CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END")
+                    ->orderBy('id');
             },
         ])->loadCount([
             'recipients as recipients_total',
@@ -894,14 +928,38 @@ class ActivityController extends Controller
             'recipients as recipients_open' => fn (Builder $q) => $q->where('status', 'open'),
         ]);
 
-        return $this->serialize($activity, $user, $userTeamIds);
+        $targetIds = null;
+        if ($isHeadOnly) {
+            $allRecipients = ActivityRecipient::query()
+                ->where('activity_id', $activity->id)
+                ->get(['recipient_type', 'team_id', 'user_id']);
+            $targetIds = [
+                'team_ids' => $allRecipients
+                    ->where('recipient_type', 'team')
+                    ->pluck('team_id')
+                    ->filter(fn ($v) => $v !== null)
+                    ->map(fn ($v) => (int) $v)
+                    ->values()
+                    ->all(),
+                'user_ids' => $allRecipients
+                    ->where('recipient_type', 'user')
+                    ->pluck('user_id')
+                    ->filter(fn ($v) => $v !== null)
+                    ->map(fn ($v) => (int) $v)
+                    ->values()
+                    ->all(),
+            ];
+        }
+
+        return $this->serialize($activity, $user, $userTeamIds, $targetIds);
     }
 
     /**
      * @param  array<int, int>  $userTeamIds
+     * @param  array{team_ids: array<int, int>, user_ids: array<int, int>}|null  $targetIds
      * @return array<string, mixed>
      */
-    private function serialize(Activity $a, User $user, array $userTeamIds): array
+    private function serialize(Activity $a, User $user, array $userTeamIds, ?array $targetIds = null): array
     {
         $myRecipient = $a->relationLoaded('recipients') ? $a->recipients->first() : null;
 
@@ -911,12 +969,14 @@ class ActivityController extends Controller
             'description' => $a->description,
             'target_type' => $a->target_type,
             'target_team_id' => $a->target_team_id,
+            'target_team_ids' => $targetIds['team_ids'] ?? ($a->target_team_id ? [(int) $a->target_team_id] : []),
             'target_team' => $a->targetTeam ? [
                 'id' => $a->targetTeam->id,
                 'code' => $a->targetTeam->code,
                 'name' => $a->targetTeam->name,
             ] : null,
             'target_user_id' => $a->target_user_id,
+            'target_user_ids' => $targetIds['user_ids'] ?? ($a->target_user_id ? [(int) $a->target_user_id] : []),
             'target_user' => $a->targetUser ? [
                 'id' => $a->targetUser->id,
                 'name' => $a->targetUser->employee?->name ?? $a->targetUser->email,

@@ -79,6 +79,18 @@ class AccountService
     public function updateAccount(User $user, array $data): User
     {
         DB::transaction(function () use ($user, $data): void {
+            if (array_key_exists('is_super_admin', $data)) {
+                $nextSuper = (bool) $data['is_super_admin'];
+                if (! $nextSuper && $user->is_super_admin) {
+                    $this->guardLastSuperAdmin($user);
+                }
+                if ((bool) $user->is_super_admin !== $nextSuper) {
+                    $user->forceFill(['is_super_admin' => $nextSuper])->save();
+                    ActivityLogger::log($nextSuper ? 'super.grant' : 'super.revoke', $user);
+                }
+            }
+
+            $user->loadMissing('employee');
             $empFields = array_intersect_key($data, array_flip([
                 'nip', 'nip_bps', 'name', 'email', 'personal_email', 'position', 'division',
                 'grade', 'rank', 'status', 'phone', 'bank_name', 'bank_account_number',
@@ -117,6 +129,7 @@ class AccountService
     {
         $this->guardLastSuperAdmin($user);
 
+        $user->loadMissing('employee');
         $user->forceFill(['is_active' => false])->save();
         $user->employee?->update(['is_active' => false]);
 
@@ -128,6 +141,7 @@ class AccountService
 
     public function activate(User $user): void
     {
+        $user->loadMissing('employee');
         $user->forceFill([
             'is_active' => true,
             'failed_attempts' => 0,
@@ -192,12 +206,17 @@ class AccountService
 
     private function guardLastSuperAdmin(User $user): void
     {
-        $activeSuperAdmins = User::query()
+        if (! $user->is_super_admin || ! $user->is_active) {
+            return;
+        }
+
+        $otherActiveSuperAdmins = User::query()
             ->where('is_super_admin', true)
             ->where('is_active', true)
+            ->where('id', '!=', $user->id)
             ->count();
 
-        if ($user->is_super_admin && $activeSuperAdmins <= 1) {
+        if ($otherActiveSuperAdmins < 1) {
             abort(422, 'Tidak dapat menonaktifkan atau menurunkan Super Admin terakhir.');
         }
     }

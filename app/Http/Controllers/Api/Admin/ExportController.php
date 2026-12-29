@@ -173,6 +173,13 @@ class ExportController extends Controller
 
     public function evaluations(Request $request): StreamedResponse
     {
+        abort_unless(
+            $request->user()->is_super_admin
+            || $request->user()->is_head
+            || $request->user()->isAdminOfTeam('evaluasi'),
+            403
+        );
+
         $query = EvaluationResponse::query()
             ->with(['period:id,name,year', 'user.employee:id,nip,name'])
             ->when($request->filled('evaluation_period_id'), fn ($q) => $q->where('evaluation_period_id', (int) $request->integer('evaluation_period_id')))
